@@ -32,6 +32,7 @@
 #define SAFETY_HYUNDAI_CANFD 28U
 #define SAFETY_RIVIAN 33U
 #define SAFETY_VOLKSWAGEN_MEB 34U
+#define SAFETY_GWM 39U
 
 // Safety modes available only in debug builds
 #ifdef ALLOW_DEBUG
