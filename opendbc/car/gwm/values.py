@@ -30,8 +30,9 @@ STALK_HARD_DOWN = 6
 
 
 class CarControllerParams:
-  # STEER_CMD (0x12b) is a 50 Hz frame. CarController runs at 100 Hz, so send on
-  # every second frame.
+  # STEER_CMD (0x12b) is a 50 Hz frame, so each command spans two 100 Hz control
+  # frames; the angle rate limits are scaled by this. It does NOT schedule the
+  # sends: CarController sends one patched frame per camera frame received.
   STEER_STEP = 2
 
   # Angle-rate limits, in degrees of commanded wheel angle per send step (50 Hz).
@@ -153,6 +154,15 @@ class CarControllerParams:
   # EPS_FAULT_PERMANENT toggles spuriously in normal operation, so it only counts
   # as a fault once it has been continuously set for ~1 s.
   EPS_FAULT_FRAMES = 100
+
+  # STEER_TORQUE.EPS_STEER_REQUESTED != 1 while we request steering counts as a
+  # temporary fault only when it lasts this long (~0.2 s at 100 Hz) and no driver
+  # torque above STEER_DRIVER_ALLOWANCE was seen in the preceding ~1.2 s: the EPS
+  # releases for ~1.0 s after every such touch by design.
+  EPS_RELEASE_FRAMES = 20
+  EPS_RELEASE_TORQUE_HOLD_FRAMES = 120
+  # our STEER_CMD echo (50 Hz) older than this means we are not commanding
+  STEER_ECHO_TIMEOUT_FRAMES = 10
 
   # Driver-torque threshold (raw units of STEER_TORQUE.DRIVER_TORQUE) above which
   # the driver is considered to be holding the wheel. Provisional - confirm on

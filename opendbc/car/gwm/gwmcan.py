@@ -13,10 +13,14 @@ What actually gates the frame is those two plain CRC-8s, both poly 0x1D:
 
 Both were verified against captured frames - 3002/3002 on an OEM-engaged segment
 (route_c0) and 2999/2999 on an openpilot-engaged segment (drive e2). There is no
-key involved. The frame does carry a 6-byte trailer that looks like a MAC, but it
-is copied through untouched and does not gate the LKAS path; an earlier reading of
-this port claimed the trailer authenticated the command and was the source of
-intermittent disengagements. It is not, and it isn't.
+key involved. Bytes 56-63 are an AUTOSAR SecOC trailer: a 16-bit truncated
+freshness value (bytes 56-57, +4 per frame, shared with the other secured frames
+at the same rate) and a 48-bit truncated MAC (bytes 58-63). We cannot compute the
+MAC and copy the camera's through untouched. The EPS executes the patched frames
+anyway - on route 000000c9 it tracked every one of 26,728 frames carrying a MAC
+computed over the camera's payload, not ours - so the MAC does not gate the LKAS
+path. The freshness value does matter in practice: each camera frame must be
+patched and sent exactly once, never repeated or skipped (see interface.update).
 
 The counter is the part that is easy to get wrong. COUNTER_1 (byte 15 low nibble)
 and COUNTER_2 (byte 23 low nibble) were EQUAL in every captured frame - 3002/3002
