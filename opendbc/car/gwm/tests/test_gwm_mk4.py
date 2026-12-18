@@ -278,6 +278,16 @@ class TestSteerLowPass(unittest.TestCase):
     assert out[0] < 0.5                 # one 10 ms step of a 0.15 s filter: ~6%, not the rate limit
     assert out[-1] > 3.6                # but it still gets there (~0.6 s)
 
+  def test_filter_only_below_15_kph(self):
+    import numpy as np
+    P = CarControllerParams
+
+    def tau(kph):
+      return float(np.interp(kph * CV.KPH_TO_MS, P.STEER_LPF_TAU_BP, P.STEER_LPF_TAU_V))
+    assert tau(5) == tau(10) == 0.15
+    assert 0. < tau(12) < 0.15
+    assert tau(15) == tau(30) == tau(100) == 0.
+
   def test_filter_follows_the_wheel_while_inactive(self):
     ci = make_ci()
     CC = structs.CarControl().as_reader()

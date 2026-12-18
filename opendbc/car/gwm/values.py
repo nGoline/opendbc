@@ -79,10 +79,11 @@ class CarControllerParams:
   # wheel angle for a given curvature is ~curvature * wheelbase * steerRatio, so
   # the model's small curvature noise becomes degrees of wheel: drive 000000cb
   # showed 3-5 deg of 2-5 Hz back-and-forth below 15 km/h, 0.6 deg above 30.
-  # Replayed on that drive, tau 0.15 s cut it ~3x for 40-120 ms of lag. Faded to
-  # zero by 40 km/h so highway response is unchanged.
-  STEER_LPF_TAU_BP = [0., 4.2, 8.3, 11.1]   # m/s (0, 15, 30, 40 km/h)
-  STEER_LPF_TAU_V = [0.15, 0.15, 0.08, 0.]  # s
+  # Replayed on that drive, tau 0.15 s cut it ~3x for 40-120 ms of lag. Full
+  # strength to 10 km/h, faded to zero by 15 km/h: above that the lag cost more
+  # than the jitter it removed (tight turns and roundabouts want the response).
+  STEER_LPF_TAU_BP = [0., 10 / 3.6, 15 / 3.6]   # m/s (0, 10, 15 km/h)
+  STEER_LPF_TAU_V = [0.15, 0.15, 0.]           # s
 
   # --- driver override -------------------------------------------------------
   # openpilot STOPS COMMANDING when the driver takes the wheel, as Tesla does
