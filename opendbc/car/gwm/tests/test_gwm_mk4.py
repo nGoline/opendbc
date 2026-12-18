@@ -138,6 +138,22 @@ class TestTargetSpeed(unittest.TestCase):
     sends = [dat for addr, dat, _ in ci.apply(CC.as_reader(), DT_NS)[1] if addr == ACC_CMD]
     assert len(sends) == 1 and sends[0][14] == 38
 
+  def test_gas_never_exceeds_the_panda_limit(self):
+    # 000000cc: full accel at low speed asked for >2500 gas, the panda dropped the
+    # frames and the car got no ACC command at all
+    CP = CarInterface.get_params(CAR.GWM_HAVAL_H6_PHEV19_MK4, {0: {}, 1: {}, 2: {}}, [],
+                                 alpha_long=True, is_release=False, docs=False)
+    ci = CarInterface(CP)
+    CC = structs.CarControl()
+    CC.enabled = CC.longActive = True
+    CC.actuators.accel = CarControllerParams.ACCEL_MAX
+    CC.orientationNED = [0., 0.15, 0.]   # steep uphill: the grade term adds more gas
+    for k in range(1, 20):
+      ci.update([(k * DT_NS, [(ACC_CMD, camera_frame(k), CAM_BUS)])])
+      for addr, dat, _ in ci.apply(CC.as_reader(), k * DT_NS)[1]:
+        if addr == ACC_CMD:
+          assert ((dat[27] & 0x1F) << 8 | dat[28]) <= CarControllerParams.GAS_MAX == 3100
+
   def test_mapping_matches_every_measured_stock_point(self):
     P = CarControllerParams
     for set_kph, stock in ((30, 28), (40, 38), (50, 47), (130, 125)):

@@ -138,14 +138,16 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
   };
 
   if (msg->addr == GWM_ACC_CMD) {
-    // Envelope measured off the camera over 44k frames. Its hardest braking is 53
-    // below the off baseline (p99 35) and its largest gas request is 2278 raw
-    // (p99 1765), so these sit just above what the stock system ever asks for.
+    // Envelope measured off the camera. Its hardest braking is 53 below the off
+    // baseline (p99 35). Gas: 2278 max over 44k highway frames, but pulling away
+    // in stop-and-go (drive 000000c8) it asks for up to 3017 below 2 km/h and 2944
+    // below 11 km/h. The old 2500 ceiling blocked every frame openpilot sent when
+    // pulling away, so the car got no ACC command at all (000000cc: 691 of 750).
     //
     // A conservative brake ceiling is safe here: this port does not touch AEB, so
     // the car's own emergency braking is unaffected by our limit.
     static const LongitudinalLimits GWM_LONG_LIMITS = {
-      .max_gas = 2500,
+      .max_gas = 3100,
       .min_gas = 0,
       .inactive_gas = 0,
       .max_brake = 60,

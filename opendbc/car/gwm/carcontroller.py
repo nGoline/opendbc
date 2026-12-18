@@ -141,7 +141,7 @@ class CarController(CarControllerBase):
         brake_mag = 0
         gas_raw = int(round(P.GAS_BASE + P.GAS_PER_ACCEL * demand
                             + P.GAS_PER_SPEED * CS.out.vEgo))
-        gas_raw = max(0, gas_raw)
+        gas_raw = int(np.clip(gas_raw, 0, P.GAS_MAX))
 
       # openpilot's set speed (cluster units, as the stock ACC's selection is) as
       # the powertrain's target; see TARGET_SPEED_SCALE

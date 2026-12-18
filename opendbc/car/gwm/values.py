@@ -166,6 +166,11 @@ class CarControllerParams:
   # frame told the powertrain "target = where you already are", and below ~15 km/h
   # it refused to accelerate: drive 000000cb commanded +2.0 m/s^2 (GAS_CMD ~4500,
   # well above the ~2300 the stock ACC pulls away with) and the car crept at 8 km/h.
+  # The panda's max_gas (gwm.h): just above the 3017 the stock ACC uses to pull
+  # away. Clamp here so we never send a frame the panda drops - a dropped
+  # ACC_CMD means the car gets no longitudinal command at all.
+  GAS_MAX = 3100
+
   TARGET_SPEED_SCALE = 0.97
   TARGET_SPEED_OFFSET = -1.1  # km/h
 

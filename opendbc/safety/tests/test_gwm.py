@@ -288,12 +288,12 @@ class TestGwmLongitudinalSafety(common.SafetyTestBase):
 
   def test_gas_within_limit_allowed(self):
     self.safety.set_controls_allowed(True)
-    for gas in (0, 500, 1765, 2500):
+    for gas in (0, 500, 1765, 3017, 3100):
       self.assertTrue(self._tx(self._acc_cmd(12, gas=gas)), f"gas {gas} rejected")
 
   def test_gas_above_limit_blocked(self):
     self.safety.set_controls_allowed(True)
-    for gas in (2501, 3000, 4095):
+    for gas in (3101, 3500, 4095):
       self.assertFalse(self._tx(self._acc_cmd(12, gas=gas)), f"gas {gas} allowed")
 
   def test_brake_within_limit_allowed(self):
