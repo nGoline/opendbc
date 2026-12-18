@@ -141,7 +141,7 @@ class CarState(CarStateBase):
     ret.brakePressed = bool(cp.vl['BRAKE']['BRAKE_PRESSED'])
 
     # cruise. CRUISE_ENGAGED (0x2ab byte47 bit4) is the engagement flag: it matched
-    # all seven labelled ACC/ICC runs of the 2026-08-18 differential drive and was
+    # all seven labeled ACC/ICC runs of the 2026-08-18 differential drive and was
     # low outside them. The panda safety mode reads the same bit, so openpilot's
     # engaged state and the panda's controls_allowed cannot drift apart.
     ret.cruiseState.enabled = bool(cp_cam.vl['ACC']['CRUISE_ENGAGED'])

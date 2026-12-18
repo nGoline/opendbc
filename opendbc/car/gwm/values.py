@@ -3,7 +3,7 @@ from enum import IntFlag
 
 from opendbc.car import Bus, CarSpecs, DbcDict, PlatformConfig, Platforms, uds
 from opendbc.car.structs import CarParams
-from opendbc.car.lateral import AngleSteeringLimits
+from opendbc.car.lateral import AngleSteeringLimitsVM
 from opendbc.car.docs_definitions import CarDocs, CarHarness, CarParts
 from opendbc.car.fw_query_definitions import FwQueryConfig, Request, p16
 
@@ -46,10 +46,8 @@ class CarControllerParams:
   # the EPS rejects. They are a starting point and want road tuning - if the
   # wheel lags in a curve, raise the high-speed value; if it feels twitchy or
   # faults, lower it.
-  ANGLE_LIMITS: AngleSteeringLimits = AngleSteeringLimits(
+  ANGLE_LIMITS: AngleSteeringLimitsVM = AngleSteeringLimitsVM(
     300,        # max commanded angle, deg
-    ([], []),   # v1 rate tables unused - the vehicle model supplies the limits
-    ([], []),
 
     # Vehicle-model limits, as Tesla does. The hand-tuned v1 breakpoints allowed
     # 7.5 deg/s at 25 m/s and were cutting into the request in up to 23% of
@@ -112,7 +110,7 @@ class CarControllerParams:
   DISENGAGE_FRAMES = 5   # ~50 ms sustained, so a single spike cannot disengage
 
   # --- longitudinal ------------------------------------------------------
-  # Feedforward FITTED to the car's own behaviour: over 18116 frames where the
+  # Feedforward FITTED to the car's own behavior: over 18116 frames where the
   # camera commanded gas and 4310 where it braked, regressing the pedal it chose
   # against the acceleration that resulted 0.3 s later gives
   #
@@ -205,8 +203,8 @@ class CAR(Platforms):
   # the furthest from this one and least likely to share powertrain CAN. Nothing
   # but PHEV19 has been captured, so none of them are listed.
   #
-  # mass, wheelbase and the axle split are from the owner's manual for this
-  # exact car. Axle loads are 1110 kg front / 805 kg rear, so the centre of mass
+  # wheelbase and the axle split are from the owner's manual for this
+  # exact car. Axle loads are 1110 kg front / 805 kg rear, so the center of mass
   # sits 805/1915 of the wheelbase back from the front axle - centerToFront
   # scales with the *rear* fraction, not the front.
   #
@@ -218,7 +216,7 @@ class CAR(Platforms):
   # curve and leave paramsd fighting to make up the difference.
   GWM_HAVAL_H6_PHEV19_MK4 = GWMPlatformConfig(
     [GWMCarDocs("GWM Haval H6 PHEV19 2026")],
-    CarSpecs(mass=1915., wheelbase=2.738, centerToFrontRatio=0.420, steerRatio=18.0),
+    CarSpecs(wheelbase=2.738, centerToFrontRatio=0.420, steerRatio=18.0),
   )
 
 
@@ -260,6 +258,9 @@ FW_QUERY_CONFIG = FwQueryConfig(
       obd_multiplexing=obd_multiplexing,
     ),
   ]],
+  # F187 part number then F189 software version, each behind its echoed DID:
+  # b'\xf1\x87' b'3612100XEB83000' b'\xf1\x89' b'S013A01XKN34003'
+  fw_version_regex=br"\xf1\x87[0-9A-Z]{10,20}\xf1\x89[0-9A-Z]{10,20}",
 )
 
 DBC = CAR.create_dbc_map()

@@ -1154,6 +1154,10 @@ class SafetyTest(SafetyTestBase):
             if attr == 'TestVolkswagenMqbLongSafety' and current_test.startswith('TestHondaBoschRadarless'):
               tx = list(filter(lambda m: m[0] not in [0x30c, ], tx))
 
+            # GWM STEER_CMD and Volkswagen MQB GRA_ACC_01 (cruise buttons) share 0x12b on bus 0
+            if attr.startswith('TestGwm') and current_test.startswith('TestVolkswagenMqb'):
+              tx = list(filter(lambda m: m[0] not in [0x12b, ], tx))
+
             # TODO: Temporary, should be fixed in panda firmware, safety_honda.h
             if attr.startswith('TestHonda'):
               # exceptions for common msgs across different hondas

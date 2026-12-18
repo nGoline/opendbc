@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from opendbc.car.gwm.values import CarControllerParams, GwmSafetyFlags, STALK_REST, STALK_SOFT_DOWN, STALK_HARD_DOWN
+from opendbc.car.gwm.values import GwmSafetyFlags, STALK_REST, STALK_SOFT_DOWN, STALK_HARD_DOWN
 from opendbc.car.lateral import get_max_angle_delta_vm, get_max_angle_vm
 from opendbc.car.structs import CarParams
 from opendbc.car.vehicle_model import VehicleModel
@@ -35,11 +35,8 @@ class TestGwmSafety(common.CarSafetyTest, common.AngleSteeringSafetyTest):
   STEER_ANGLE_MAX = 300
   DEG_TO_CAN = 10
 
-  # Vehicle-model limits (v2), as Tesla does. The breakpoint-table test in the base
-  # class does not apply; lateral accel and jerk are tested directly instead.
-  ANGLE_RATE_BP = None
-  ANGLE_RATE_UP = None
-  ANGLE_RATE_DOWN = None
+  # Vehicle-model limits, as Tesla does: no ANGLE_RATE_* breakpoint tables, and
+  # test_angle_cmd_when_enabled is overridden to test lateral accel and jerk.
 
   LATERAL_FREQUENCY = 50  # Hz
   cnt_angle_cmd = 0
@@ -341,7 +338,8 @@ class TestGwmNoLongitudinalSafety(common.SafetyTestBase):
 
   def test_acc_cmd_blocked_entirely(self):
     self.safety.set_controls_allowed(True)
-    dat = bytearray(64); dat[9] = 12
+    dat = bytearray(64)
+    dat[9] = 12
     self.assertFalse(self._tx(libsafety_py.make_CANPacket(0x143, self.MAIN_BUS, bytes(dat))))
 
 

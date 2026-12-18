@@ -38,19 +38,21 @@ class CarInterface(CarInterfaceBase):
     # can_capnp_to_list builds and what CANParser itself unpacks. Reading .address
     # off them raises AttributeError on the first CAN packet and kills card, which
     # shows up as canError plus processNotRunning rather than as anything car-shaped.
-    self.CS.new_steer_cmds = []
-    self.CS.new_acc_cmds = []
+    CS = self.CS
+    assert isinstance(CS, CarState)
+    CS.new_steer_cmds = []
+    CS.new_acc_cmds = []
     for _, msgs in can_packets:
       for addr, dat, src in msgs:
         if src == self.cam_bus:
           if addr == STEER_CMD_ADDR:
-            self.CS.new_steer_cmds.append(bytes(dat))
-            self.CS.stock_steer_cmd = bytes(dat)
+            CS.new_steer_cmds.append(bytes(dat))
+            CS.stock_steer_cmd = bytes(dat)
           elif addr == ACC_CMD_ADDR:
-            self.CS.new_acc_cmds.append(bytes(dat))
-            self.CS.stock_acc_cmd = bytes(dat)
+            CS.new_acc_cmds.append(bytes(dat))
+            CS.stock_acc_cmd = bytes(dat)
         elif src == self.main_echo_bus and addr == STEER_CMD_ADDR:
-          self.CS.update_steer_cmd_echo(bytes(dat))
+          CS.update_steer_cmd_echo(bytes(dat))
     return super().update(can_packets)
 
   @staticmethod
@@ -99,16 +101,15 @@ class CarInterface(CarInterfaceBase):
       # deceleration by that much, peaking at r=0.79 across a lag sweep.
       ret.longitudinalActuatorDelay = 0.3
 
-      # The feedforward is fitted from the car's own behaviour and lands within
+      # The feedforward is fitted from the car's own behavior and lands within
       # ~0.19 m/s^2 RMS of what the camera commands, so the integrator only has to
       # trim rather than discover the pedal. Scheduled by speed as honda and gm do;
       # an earlier port used a single unscheduled 0.4 and hunted.
       ret.longitudinalTuning.kiBP = [0., 5., 35.]
       ret.longitudinalTuning.kiV = [1.0, 0.7, 0.5]
 
-      ret.vEgoStopping = 0.25
-      ret.vEgoStarting = 0.25
+      # v1.0 dropped the stopping/starting state tuning (vEgoStopping, vEgoStarting,
+      # stoppingDecelRate); only stopAccel is left.
       ret.stopAccel = 0.0
-      ret.stoppingDecelRate = 0.8
 
     return ret

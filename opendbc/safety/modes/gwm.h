@@ -17,9 +17,9 @@
 
 // openpilot owns engagement instead of following the stock ACC. Set when the port
 // runs pcmCruise=False. Without it this mode behaves exactly as before.
-#define GWM_FLAG_OP_CRUISE 1
+#define GWM_FLAG_OP_CRUISE 1U
 // openpilot drives longitudinal. Without it ACC_CMD is not transmittable at all.
-#define GWM_FLAG_LONG_CONTROL 2
+#define GWM_FLAG_LONG_CONTROL 2U
 
 // BRAKE_CMD's OFF baseline. The camera sends exactly this for the whole time it is
 // in gas mode and whenever it is inactive - 140 in every one of 36k such frames.
@@ -46,9 +46,6 @@
 // steering, and 449 at any point.
 #define GWM_DISENGAGE_TORQUE 450
 
-static bool gwm_op_cruise = false;
-static bool gwm_long = false;
-static bool gwm_engage_prev = false;
 
 static void gwm_rx_hook(const CANPacket_t *msg) {
   if (msg->bus == GWM_MAIN_BUS) {
@@ -62,57 +59,59 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       // Requiring the car to be moving means a stationary gear shift cannot arm
       // controls: DOWN is the same physical motion as R->N.
       const bool soft_down = ((msg->data[1] & 0x40U) != 0U) && ((msg->data[1] & 0x10U) == 0U);
-      if (gwm_op_cruise) {
-        if (soft_down && !gwm_engage_prev && vehicle_moving) {
-          controls_allowed = true;
+      if (safety_setup.gwm_op_cruise) {
+        if (soft_down && !safety.gwm_engage_prev && safety.vehicle_moving) {
+          enter_controls();
         }
       }
-      gwm_engage_prev = soft_down;
+      safety.gwm_engage_prev = soft_down;
     }
 
     if (msg->addr == GWM_STEER_ANGLE) {
       // AP_CANCEL_COMMAND, byte 5 bit 6. Always exits controls, in either mode.
       if ((msg->data[5] & 0x40U) != 0U) {
-        controls_allowed = false;
+        exit_controls();
       }
 
-      int raw = (int)(((msg->data[1] & 0x3FU) << 7) | (msg->data[2] >> 1));  // STEERING_ANGLE, 0.1 deg
+      const uint32_t raw_bits = (((uint32_t)msg->data[1] & 0x3FU) << 7U) | ((uint32_t)msg->data[2] >> 1U);
+      int raw = (int)raw_bits;                                                // STEERING_ANGLE, 0.1 deg
       int sign = ((msg->data[2] & 0x1U) != 0U) ? -1 : 1;                     // STEERING_DIRECTION, 1 = right
-      update_sample(&angle_meas, raw * sign);
+      update_sample(&safety.angle_meas, raw * sign);
     }
 
     if (msg->addr == GWM_WHEEL_SPEEDS) {
-      int fl = (int)(((msg->data[1] & 0x1FU) << 8) | msg->data[2]);          // WHEEL_SPEED_FL
-      vehicle_moving = fl > 0;
+      const uint32_t fl_bits = (((uint32_t)msg->data[1] & 0x1FU) << 8U) | (uint32_t)msg->data[2];
+      int fl = (int)fl_bits;                                                  // WHEEL_SPEED_FL
+      safety.vehicle_moving = fl > 0;
       UPDATE_VEHICLE_SPEED(fl * 0.05924739 * KPH_TO_MS);
     }
 
     if (msg->addr == GWM_STEER_TORQUE) {
       // DRIVER_TORQUE: signed 11-bit, bit 78 len 11 big-endian
-      int t = (int)(((msg->data[9] & 0x7FU) << 4) | (msg->data[10] >> 4));
-      update_sample(&torque_driver, to_signed(t, 11));
+      const uint32_t t = (((uint32_t)msg->data[9] & 0x7FU) << 4U) | ((uint32_t)msg->data[10] >> 4U);
+      update_sample(&safety.torque_driver, to_signed(t, 11));
 
       // A firm grab disengages outright, on the rising edge. openpilot detects the
       // fast-override case itself and reports it through steeringDisengage; this is
       // the independent backstop, and it is why the threshold sits well above the
       // 150 that merely hands lateral control back.
-      const int max_tq = SAFETY_MAX(SAFETY_ABS(torque_driver.min), SAFETY_ABS(torque_driver.max));
-      steering_disengage = max_tq > GWM_DISENGAGE_TORQUE;
+      const int max_tq = safety_max_int(-safety.torque_driver.min, safety.torque_driver.max);  // min <= max: max |torque|
+      safety.steering_disengage = max_tq > GWM_DISENGAGE_TORQUE;
     }
 
     if (msg->addr == GWM_GAS) {
-      gas_pressed = msg->data[30] > 0U;                                      // GAS_USER
+      safety.gas_pressed = msg->data[30] > 0U;                                      // GAS_USER
     }
 
     if (msg->addr == GWM_BRAKE) {
-      brake_pressed = ((msg->data[1] >> 3) & 1U) != 0U;                      // BRAKE_PRESSED
+      safety.brake_pressed = ((msg->data[1] >> 3) & 1U) != 0U;                      // BRAKE_PRESSED
     }
   }
 
   if ((msg->bus == GWM_CAM_BUS) && (msg->addr == GWM_ACC)) {
-    // CRUISE_ENGAGED, byte 47 bit 4. Ground-truthed against seven labelled ACC and
+    // CRUISE_ENGAGED, byte 47 bit 4. Ground-truthed against seven labeled ACC and
     // ICC engagement runs. carstate reads this exact bit, so the two gates agree.
-    if (!gwm_op_cruise) {
+    if (!safety_setup.gwm_op_cruise) {
       pcm_cruise_check(((msg->data[47] >> 4) & 1U) != 0U);
     }
   }
@@ -153,10 +152,11 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
     };
 
     const int req = msg->data[9] & 0x1FU;
-    const int gas = (int)(((msg->data[27] & 0x1FU) << 8) | msg->data[28]);
+    const uint32_t gas_bits = (((uint32_t)msg->data[27] & 0x1FU) << 8U) | (uint32_t)msg->data[28];
+    const int gas = (int)gas_bits;
     const int brake = GWM_BRAKE_OFF_RAW - (int)msg->data[13];
 
-    if (!gwm_long) {
+    if (!safety_setup.gwm_long) {
       tx = false;    // not our message to send unless openpilot owns longitudinal
     } else {
       bool violation = false;
@@ -182,7 +182,8 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
   }
 
   if (msg->addr == GWM_STEER_CMD) {
-    int raw = (int)((msg->data[17] << 6) | (msg->data[18] >> 2));            // STEER_REQUEST
+    const uint32_t raw_bits = ((uint32_t)msg->data[17] << 6U) | ((uint32_t)msg->data[18] >> 2U);
+    int raw = (int)raw_bits;                                                // STEER_REQUEST
     int desired_angle = raw - GWM_STEER_ZERO;                               // centered, 0.1 deg
     bool lka_active = msg->data[21] == 0x3FU;                               // EPS_LKAS_ANGLE_ENABLE
 
@@ -195,9 +196,9 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
 }
 
 static safety_config gwm_init(uint16_t param) {
-  gwm_op_cruise = GET_FLAG(param, GWM_FLAG_OP_CRUISE);
-  gwm_long = GET_FLAG(param, GWM_FLAG_LONG_CONTROL);
-  gwm_engage_prev = false;
+  safety_setup.gwm_op_cruise = GET_FLAG(param, GWM_FLAG_OP_CRUISE);
+  safety_setup.gwm_long = GET_FLAG(param, GWM_FLAG_LONG_CONTROL);
+  safety.gwm_engage_prev = false;
   static const CanMsg GWM_TX_MSGS[] = {
     {GWM_STEER_CMD, GWM_MAIN_BUS, 64, .check_relay = true},
   };
@@ -207,7 +208,7 @@ static safety_config gwm_init(uint16_t param) {
   };
 
   // Frequencies measured off this car (route_c0 segment 40, 60 s).
-  static RxCheck gwm_rx_checks[] = {
+  static const RxCheck gwm_rx_checks[] = {
     {.msg = {{GWM_STEER_ANGLE,  GWM_MAIN_BUS, 8,  100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{GWM_WHEEL_SPEEDS, GWM_MAIN_BUS, 64, 50U,  .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{GWM_STEER_TORQUE, GWM_MAIN_BUS, 64, 50U,  .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
@@ -217,7 +218,7 @@ static safety_config gwm_init(uint16_t param) {
     {.msg = {{GWM_ACC,          GWM_CAM_BUS,  64, 10U,  .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
-  return gwm_long ? BUILD_SAFETY_CFG(gwm_rx_checks, GWM_LONG_TX_MSGS)
+  return safety_setup.gwm_long ? BUILD_SAFETY_CFG(gwm_rx_checks, GWM_LONG_TX_MSGS)
                   : BUILD_SAFETY_CFG(gwm_rx_checks, GWM_TX_MSGS);
 }
 

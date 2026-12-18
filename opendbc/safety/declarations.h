@@ -342,6 +342,8 @@ typedef struct {
   bool volkswagen_resume_button_prev;
   bool volkswagen_brake_pedal_switch;
   bool volkswagen_brake_pressure_detected;
+
+  bool gwm_engage_prev;  // last GEAR_STALK soft-down, for the rising edge that engages
 } SafetyState;
 
 typedef struct {
@@ -390,6 +392,9 @@ typedef struct {
 
   bool volkswagen_longitudinal;
   bool volkswagen_meb_alt_crc;
+
+  bool gwm_op_cruise;  // openpilot owns engagement (soft-down stalk) instead of the stock ACC
+  bool gwm_long;       // openpilot longitudinal
 } SafetySetup;
 
 typedef struct {
@@ -421,5 +426,6 @@ extern const safety_hooks volkswagen_pq_hooks;
 extern const safety_hooks psa_hooks;
 extern const safety_hooks byd_hooks;
 extern const safety_hooks mg_hooks;
+extern const safety_hooks gwm_hooks;
 
 #endif  // SAFETY_DECLARATIONS_H

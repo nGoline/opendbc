@@ -1,4 +1,5 @@
 import random
+import unittest
 
 from opendbc.can.packer import CANPacker
 from opendbc.car import structs
@@ -27,7 +28,7 @@ def make_ci():
   return CarInterface(CP)
 
 
-class TestSecOCFrames:
+class TestSecOCFrames(unittest.TestCase):
   def test_one_steer_cmd_per_camera_frame(self):
     # A 50 Hz camera with jitter, drifting against the 100 Hz loop, delivers 0, 1
     # or 2 frames per loop. Each must be patched and sent exactly once - never a
@@ -66,8 +67,8 @@ class TestSecOCFrames:
       assert not [s for s in ci.apply(CC, k * DT_NS)[1] if s[0] == STEER_CMD]
 
 
-class TestEpsRelease:
-  def setup_method(self):
+class TestEpsRelease(unittest.TestCase):
+  def setUp(self):
     self.ci = make_ci()
     self.packer = CANPacker("gwm_haval_h6_phev_mk4")
     self.t = 0
@@ -82,29 +83,33 @@ class TestEpsRelease:
       msgs.append((STEER_CMD, bytes(echo), ECHO_BUS))
     return self.ci.update([(self.t, msgs)])
 
-  def run(self, frames, **kw):
+  def run_frames(self, frames, **kw):
     return [self.step(**kw).steerFaultTemporary for _ in range(frames)]
 
   def test_unexplained_release_while_requesting_is_a_fault(self):
-    self.run(200, eps_requested=1, driver_torque=0, requesting=True)
-    faults = self.run(50, eps_requested=2, driver_torque=0, requesting=True)
+    self.run_frames(200, eps_requested=1, driver_torque=0, requesting=True)
+    faults = self.run_frames(50, eps_requested=2, driver_torque=0, requesting=True)
     assert not any(faults[:CarControllerParams.EPS_RELEASE_FRAMES])
     assert all(faults[CarControllerParams.EPS_RELEASE_FRAMES + 1:])
     # and it clears as soon as the EPS takes the angle again
     assert not self.step(eps_requested=1, driver_torque=0, requesting=True).steerFaultTemporary
 
   def test_release_when_not_requesting_is_not_a_fault(self):
-    assert not any(self.run(300, eps_requested=2, driver_torque=0, requesting=False))
+    assert not any(self.run_frames(300, eps_requested=2, driver_torque=0, requesting=False))
     # no echo at all (nothing transmitted) behaves the same
-    assert not any(self.run(300, eps_requested=2, driver_torque=0, requesting=None))
+    assert not any(self.run_frames(300, eps_requested=2, driver_torque=0, requesting=None))
 
   def test_release_after_driver_torque_is_not_a_fault(self):
-    self.run(200, eps_requested=1, driver_torque=0, requesting=True)
-    self.run(5, eps_requested=1, driver_torque=200, requesting=True)
+    self.run_frames(200, eps_requested=1, driver_torque=0, requesting=True)
+    self.run_frames(5, eps_requested=1, driver_torque=200, requesting=True)
     # the EPS's own ~1 s override release, hands off again
-    assert not any(self.run(100, eps_requested=2, driver_torque=0, requesting=True))
+    assert not any(self.run_frames(100, eps_requested=2, driver_torque=0, requesting=True))
 
   def test_stale_echo_stops_counting_as_requesting(self):
-    self.run(200, eps_requested=1, driver_torque=0, requesting=True)
+    self.run_frames(200, eps_requested=1, driver_torque=0, requesting=True)
     # echo stops (we stopped transmitting); a release now is not ours
-    assert not any(self.run(200, eps_requested=2, driver_torque=0, requesting=None))
+    assert not any(self.run_frames(200, eps_requested=2, driver_torque=0, requesting=None))
+
+
+if __name__ == "__main__":
+  unittest.main()
