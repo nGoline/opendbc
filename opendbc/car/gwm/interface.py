@@ -106,7 +106,11 @@ class CarInterface(CarInterfaceBase):
       # trim rather than discover the pedal. Scheduled by speed as honda and gm do;
       # an earlier port used a single unscheduled 0.4 and hunted.
       ret.longitudinalTuning.kiBP = [0., 5., 35.]
-      ret.longitudinalTuning.kiV = [1.0, 0.7, 0.5]
+      # Halved after the feedforward refit: with the old law the integrator had to
+      # cancel ~+0.4 m/s^2 of excess gas and wind through the gas dead zone, and at
+      # 1.0/0.7 with 0.3 s of powertrain lag it hunted +-0.6 m/s^2 at cruise
+      # (000000cc). Ford runs 0.5.
+      ret.longitudinalTuning.kiV = [0.5, 0.35, 0.25]
 
       # v1.0 dropped the stopping/starting state tuning (vEgoStopping, vEgoStarting,
       # stoppingDecelRate); only stopAccel is left.

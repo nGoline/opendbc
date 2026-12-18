@@ -119,41 +119,39 @@ class CarControllerParams:
   DISENGAGE_FRAMES = 5   # ~50 ms sustained, so a single spike cannot disengage
 
   # --- longitudinal ------------------------------------------------------
-  # Feedforward FITTED to the car's own behavior: over 18116 frames where the
-  # camera commanded gas and 4310 where it braked, regressing the pedal it chose
-  # against the acceleration that resulted 0.3 s later gives
+  # Feedforward fitted to how the car RESPONDS, not to what the camera chose.
+  # Forward model over every ACC_CMD that actually reached the car (panda echoes
+  # for openpilot drives 000000cb/cc, the camera's own frames for stock drive
+  # 000000c8), against the acceleration 0.3 s later:
   #
-  #   gas_raw   =  1177*accel + 5.8*v + 12892*sin(pitch) + 1110   (R2 0.79)
-  #   brake_mag = -18.4*accel - 0.08*v +     0*sin(pitch) +  1.6  (R2 0.88)
+  #   gas mode   (13k frames):  accel = 0.025 + 0.402/1000 * gas          (R2 0.26)
+  #   brake mode (5.7k frames): accel = -0.099 - 0.0524*brake_mag + 0.0167*v (R2 0.64)
   #
-  # The grade term is the one that matters for smoothness, and it validates
-  # itself: if it really is gravity it should equal GAS_PER_ACCEL * 9.81 = 11546,
-  # and the fit independently found 12892. Feeding it forward means the
-  # integrator starts near the right pedal on a hill instead of having to
-  # discover it, which is what a driver does by feel.
+  # inverted below. Gas residuals are flat across 4-58 km/h (within 0.06 m/s^2).
+  # The big finding: ZERO GAS COASTS at ~0 m/s^2 (regen set to low, no one-pedal),
+  # so gas cannot decelerate at all.
   #
-  # CAVEAT: the fitting drive was grade-biased (mostly downhill), so the constant
-  # and speed terms are less trustworthy than the accel and grade gains. The
-  # integrator absorbs the residual; expect to revisit these after a hilly drive.
-  GAS_PER_ACCEL = 1177.0     # raw counts per m/s^2
-  GAS_PER_SPEED = 5.8        # raw counts per m/s, drag and rolling resistance
-  GAS_BASE = 1110.0          # raw counts at zero accel, zero speed, flat
-  BRAKE_PER_ACCEL = 18.4     # magnitude counts per m/s^2 of deceleration
-  BRAKE_BASE = 1.6
-  # NOTE the brake fit's grade coefficient came out at ~0, so the brake magnitude
-  # is set by the target deceleration ALONE. Feeding the grade in here as well
-  # over-braked by 0.88 m/s^2 against the camera's own commands.
+  # The previous law (gas = 1110 + 1177*accel, fitted to the camera's chosen
+  # pedal) put zero-accel at 1110 counts, which actually gives +0.4 m/s^2, so the
+  # integrator spent its time canceling it.
+  GAS_PER_ACCEL = 2490.0     # raw counts per m/s^2 (grade enters via the demand)
+  GAS_PER_SPEED = 0.0        # fit: +1.1/(m/s), negligible
+  GAS_BASE = 0.0             # fit: -63, i.e. zero gas = zero accel
+  BRAKE_PER_ACCEL = 19.1     # magnitude counts per m/s^2 of deceleration
+  BRAKE_PER_SPEED = 0.32     # brakes need more magnitude for the same decel at speed
+  BRAKE_BASE = -1.9
+  # The brake fit's grade coefficient was ~0 in the camera data too, so the brake
+  # magnitude is set by the target deceleration alone.
 
-  # Gas and brake are mutually exclusive on this car - the camera never commands
-  # both - so a deadband decides which. Hysteresis keeps a demand hovering near
-  # zero from flapping between pedals.
-  # MEASURED, not chosen. Sweeping the threshold against 26344 frames where the
-  # camera was commanding, -0.98 on (accel + grade) reproduces its gas-vs-brake
-  # choice 93.9% of the time; thresholding on accel alone tops out at 83%, so the
-  # grade belongs in this decision even though it does not belong in the brake
-  # magnitude. A first guess of -0.10 agreed only 34.7% of the time.
-  LIFT_OFF_ACCEL = -1.00     # below this (grade included) we brake
-  RESUME_GAS_ACCEL = -0.80   # above this we go back to gas
+  # Gas and brake are mutually exclusive (the camera never commands both). Since
+  # zero gas only coasts, any real deceleration request has to go to the brakes.
+  # The old -1.0 threshold (copied from where the camera switches) left demands
+  # between 0 and -1.0 on gas, where they produced nothing; the integrator wound
+  # down until it crossed -1.0 and then braked hard with all of it, and the car
+  # hunted - the "aggressive braking far from any stop" of drive 000000cc. Brake
+  # as soon as a demand is clearly below coasting, with hysteresis against flapping.
+  LIFT_OFF_ACCEL = -0.25     # below this (grade included) we brake
+  RESUME_GAS_ACCEL = -0.10   # above this we go back to gas
 
   ACCEL_MIN = -3.5           # m/s^2
   ACCEL_MAX = 2.0            # m/s^2
@@ -162,14 +160,15 @@ class CarControllerParams:
   # NOT the current speed. Measured with the stock ACC active, in gas and brake mode
   # alike: set 30/40/50 -> 28/38/47 (drive 000000c8) and set 130 -> 125 (000000bb).
   # round(0.97 * set - 1.1) reproduces all four. While idle the camera fills the
-  # byte with the current speed instead. Copying the idle
-  # frame told the powertrain "target = where you already are", and below ~15 km/h
-  # it refused to accelerate: drive 000000cb commanded +2.0 m/s^2 (GAS_CMD ~4500,
-  # well above the ~2300 the stock ACC pulls away with) and the car crept at 8 km/h.
+  # byte with the current speed instead. We now send what the stock ACC sends.
+  # (It was first suspected of the low-speed creep; that turned out to be the
+  # panda dropping frames above max_gas - see GAS_MAX.)
   # The panda's max_gas (gwm.h): just above the 3017 the stock ACC uses to pull
   # away. Clamp here so we never send a frame the panda drops - a dropped
   # ACC_CMD means the car gets no longitudinal command at all.
   GAS_MAX = 3100
+  # and likewise the panda's max_brake: at ACCEL_MIN the brake law asks for ~70
+  BRAKE_MAX = 60
 
   TARGET_SPEED_SCALE = 0.97
   TARGET_SPEED_OFFSET = -1.1  # km/h

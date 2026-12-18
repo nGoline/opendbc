@@ -135,8 +135,8 @@ class CarController(CarControllerBase):
         # camera. It stays in the gas path and in the mode decision above.
         gas_raw = 0
         brake_mag = int(round(P.BRAKE_BASE - P.BRAKE_PER_ACCEL * accel
-                              - 0.08 * CS.out.vEgo))
-        brake_mag = max(0, brake_mag)
+                              + P.BRAKE_PER_SPEED * CS.out.vEgo))
+        brake_mag = int(np.clip(brake_mag, 0, P.BRAKE_MAX))
       else:
         brake_mag = 0
         gas_raw = int(round(P.GAS_BASE + P.GAS_PER_ACCEL * demand

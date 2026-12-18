@@ -154,6 +154,39 @@ class TestTargetSpeed(unittest.TestCase):
         if addr == ACC_CMD:
           assert ((dat[27] & 0x1F) << 8 | dat[28]) <= CarControllerParams.GAS_MAX == 3100
 
+  def _long(self, accel, frames=3):
+    CP = CarInterface.get_params(CAR.GWM_HAVAL_H6_PHEV19_MK4, {0: {}, 1: {}, 2: {}}, [],
+                                 alpha_long=True, is_release=False, docs=False)
+    ci = CarInterface(CP)
+    CC = structs.CarControl()
+    CC.enabled = CC.longActive = True
+    CC.actuators.accel = accel
+    out = None
+    for k in range(1, frames + 1):
+      ci.update([(k * DT_NS, [(ACC_CMD, camera_frame(k), CAM_BUS)])])
+      for addr, dat, _ in ci.apply(CC.as_reader(), k * DT_NS)[1]:
+        if addr == ACC_CMD:
+          out = dat
+    assert out is not None
+    return out[9] & 0x1F, (out[27] & 0x1F) << 8 | out[28], 140 - out[13]   # req, gas, brake_mag
+
+  def test_gentle_slowdown_uses_the_brakes(self):
+    # zero gas only coasts on this car, so a deceleration request left on gas does
+    # nothing; -0.4 must already brake (it stayed on gas down to -1.0 before)
+    req, gas, brake = self._long(-0.4)
+    assert req == 13 and gas == 0 and brake > 0
+
+  def test_zero_demand_coasts(self):
+    assert self._long(0.0)[:2] == (12, 0)
+
+  def test_gas_matches_the_fit(self):
+    req, gas, _ = self._long(1.0)
+    assert req == 12 and abs(gas - 2490) < 30
+
+  def test_full_braking_stays_within_the_panda_limit(self):
+    req, gas, brake = self._long(CarControllerParams.ACCEL_MIN)
+    assert req == 13 and brake == CarControllerParams.BRAKE_MAX == 60
+
   def test_mapping_matches_every_measured_stock_point(self):
     P = CarControllerParams
     for set_kph, stock in ((30, 28), (40, 38), (50, 47), (130, 125)):
