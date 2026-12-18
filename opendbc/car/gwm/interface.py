@@ -19,23 +19,38 @@ class CarInterface(CarInterfaceBase):
     # engaged drive, 0x12b appeared 2999 times on bus 2 and zero times on bus 0.
     # Watching bus 0 for it means never seeing it, and never steering.
     self.cam_bus = CanBusBase(CP, None).offset + 2
+    # pandad hands back every frame we transmitted with src = bus + 128
+    self.main_echo_bus = CanBusBase(CP, None).offset + 128
 
   def update(self, can_packets):
-    # Grab the camera's raw STEER_CMD before parsing, so the controller can patch
-    # that exact frame rather than compose one.
+    # Grab the camera's raw STEER_CMD / ACC_CMD before parsing, so the controller
+    # can patch those exact frames rather than compose them.
+    #
+    # EVERY camera frame received since the last update is kept, in order, not just
+    # the latest. The trailer (bytes 56-63) carries a SecOC freshness value and MAC
+    # that we copy rather than compute, so each camera frame may be patched and
+    # sent exactly once: re-patching the same one sends a repeated freshness value
+    # and counter, skipping one skips a value. With the 50 Hz camera drifting
+    # against card's 100 Hz loop, "latest frame, every 2nd loop" did both in
+    # bursts, and the EPS dropped out for ~10 s during one (route 000000c9, 516 s).
     #
     # Frames arrive as plain (address, dat, src) tuples - that is what
     # can_capnp_to_list builds and what CANParser itself unpacks. Reading .address
     # off them raises AttributeError on the first CAN packet and kills card, which
     # shows up as canError plus processNotRunning rather than as anything car-shaped.
+    self.CS.new_steer_cmds = []
+    self.CS.new_acc_cmds = []
     for _, msgs in can_packets:
       for addr, dat, src in msgs:
-        if src != self.cam_bus:
-          continue
-        if addr == STEER_CMD_ADDR:
-          self.CS.stock_steer_cmd = bytes(dat)
-        elif addr == ACC_CMD_ADDR:
-          self.CS.stock_acc_cmd = bytes(dat)
+        if src == self.cam_bus:
+          if addr == STEER_CMD_ADDR:
+            self.CS.new_steer_cmds.append(bytes(dat))
+            self.CS.stock_steer_cmd = bytes(dat)
+          elif addr == ACC_CMD_ADDR:
+            self.CS.new_acc_cmds.append(bytes(dat))
+            self.CS.stock_acc_cmd = bytes(dat)
+        elif src == self.main_echo_bus and addr == STEER_CMD_ADDR:
+          self.CS.update_steer_cmd_echo(bytes(dat))
     return super().update(can_packets)
 
   @staticmethod

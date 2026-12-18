@@ -2,6 +2,7 @@ from opendbc.can.parser import CANParser
 from opendbc.car import Bus, CanBusBase, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
+from opendbc.car.gwm.gwmcan import LKAS_ENABLE_ACTIVE
 from opendbc.car.gwm.values import DBC, CarControllerParams
 
 ButtonType = structs.CarState.ButtonEvent.Type
@@ -34,6 +35,17 @@ class CarState(CarStateBase):
     # the controller can patch it. None until the camera is first heard.
     self.stock_steer_cmd = None
     self.stock_acc_cmd = None
+    # every camera STEER_CMD / ACC_CMD received since the previous update, in
+    # order. The controller patches each exactly once (see interface.update).
+    self.new_steer_cmds: list[bytes] = []
+    self.new_acc_cmds: list[bytes] = []
+    # whether the STEER_CMD we last transmitted asked the EPS to steer, read back
+    # from pandad's echo of our own frame, and how long ago that echo arrived
+    self.steer_cmd_active = False
+    self.frames_since_steer_echo = 0
+    # EPS release tracking (STEER_TORQUE.EPS_STEER_REQUESTED)
+    self.frames_since_driver_torque = 0
+    self.eps_release_frames = 0
     self.eps_lka_active = False
     self.eps_fault_frames = 0
     self.disengage_frames = 0
@@ -43,6 +55,10 @@ class CarState(CarStateBase):
     self.prev_soft_down = False
     self.prev_gear_d = False
     self.engage_latch = False
+
+  def update_steer_cmd_echo(self, dat: bytes) -> None:
+    self.steer_cmd_active = len(dat) > 21 and dat[21] == LKAS_ENABLE_ACTIVE
+    self.frames_since_steer_echo = 0
 
   def update_button_enable(self, buttonEvents: list[structs.CarState.ButtonEvent]) -> bool:
     # CarInterfaceBase.update() calls this after update() and assigns the result to
@@ -82,7 +98,31 @@ class CarState(CarStateBase):
     self.eps_fault_frames = (self.eps_fault_frames + 1) if \
       cp.vl['STEER_TORQUE']['EPS_FAULT_PERMANENT'] else 0
     ret.steerFaultPermanent = False
-    ret.steerFaultTemporary = self.eps_fault_frames > CarControllerParams.EPS_FAULT_FRAMES
+
+    # EPS_STEER_REQUESTED: 1 = the EPS is executing our angle, 2 = it has let go.
+    # It reads 2 whenever we are not asking it to steer, and for ~1 s after any
+    # driver torque above ~120 raw (the EPS's own override), so on its own it is
+    # not a fault. What is one is the EPS letting go while we ARE asking and the
+    # driver has NOT touched the wheel: that is the EPS refusing our frames, and
+    # openpilot would otherwise keep showing itself in control of a wheel that
+    # nobody is steering. On route 000000c9 this fires exactly once, for the
+    # unexplained 516-525 s dropout, and on none of the 25 driver releases.
+    self.frames_since_steer_echo += 1
+    steer_requested = self.steer_cmd_active and \
+      self.frames_since_steer_echo <= CarControllerParams.STEER_ECHO_TIMEOUT_FRAMES
+    if abs(ret.steeringTorque) > CarControllerParams.STEER_DRIVER_ALLOWANCE:
+      self.frames_since_driver_torque = 0
+    else:
+      self.frames_since_driver_torque += 1
+    eps_released = int(cp.vl['STEER_TORQUE']['EPS_STEER_REQUESTED']) != 1
+    driver_explained = self.frames_since_driver_torque <= CarControllerParams.EPS_RELEASE_TORQUE_HOLD_FRAMES
+    if steer_requested and eps_released and not driver_explained:
+      self.eps_release_frames += 1
+    else:
+      self.eps_release_frames = 0
+
+    ret.steerFaultTemporary = (self.eps_fault_frames > CarControllerParams.EPS_FAULT_FRAMES or
+                               self.eps_release_frames > CarControllerParams.EPS_RELEASE_FRAMES)
 
     # A hard grab disengages outright: `steeringDisengage` drops controls_allowed on
     # the rising edge. Debounced so a single spike cannot do it. Ordinary force to

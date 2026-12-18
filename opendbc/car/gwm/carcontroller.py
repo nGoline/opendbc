@@ -64,7 +64,11 @@ class CarController(CarControllerBase):
 
     lat_active = CC.latActive and not self.override_active
 
-    if self.frame % CarControllerParams.STEER_STEP == 0:
+    # One STEER_CMD out per camera STEER_CMD in (see interface.update): the frame
+    # carries the camera's SecOC freshness value and MAC, so it must never be
+    # repeated or skipped. The camera's 50 Hz is the send rate; a loop that saw no
+    # new camera frame sends nothing, and the rare loop that saw two sends two.
+    if CS.new_steer_cmds:
       # Rate-limit through the vehicle model. When lat is not active this returns
       # the measured wheel angle, which is both what the panda requires of an
       # inactive command and what makes the hand-back bumpless: the command sits
@@ -83,18 +87,16 @@ class CarController(CarControllerBase):
                                     CS.out.steeringAngleDeg - CarControllerParams.MAX_ANGLE_ERROR,
                                     CS.out.steeringAngleDeg + CarControllerParams.MAX_ANGLE_ERROR))
 
-      # only transmit once we have heard the camera's frame to patch. Without it
-      # there is nothing to copy the bypassed bytes from, and no counter to step.
-      if CS.stock_steer_cmd is not None:
-        frame = create_steer_command(CS.stock_steer_cmd, apply_angle, lat_active)
-        can_sends.append([STEER_CMD_ADDR, frame, self.main_bus])
+      for stock_frame in CS.new_steer_cmds:
+        can_sends.append([STEER_CMD_ADDR, create_steer_command(stock_frame, apply_angle, lat_active), self.main_bus])
 
       self.apply_angle_last = apply_angle
 
     # --- longitudinal ------------------------------------------------------
     # The stock ACC is not running when openpilot owns cruise, so if we do not
     # command speed nothing does. Gas and brake are mutually exclusive here.
-    if self.CP.openpilotLongitudinalControl and self.frame % CarControllerParams.STEER_STEP == 0:
+    # ACC_CMD carries the same SecOC trailer: one out per camera frame in.
+    if self.CP.openpilotLongitudinalControl and CS.new_acc_cmds:
       P = CarControllerParams
       accel = float(np.clip(CC.actuators.accel, P.ACCEL_MIN, P.ACCEL_MAX))
 
@@ -129,9 +131,9 @@ class CarController(CarControllerBase):
                             + P.GAS_PER_SPEED * CS.out.vEgo))
         gas_raw = max(0, gas_raw)
 
-      if CS.stock_acc_cmd is not None:
+      for stock_frame in CS.new_acc_cmds:
         can_sends.append([ACC_CMD_ADDR,
-                          create_longitudinal_command(CS.stock_acc_cmd, gas_raw,
+                          create_longitudinal_command(stock_frame, gas_raw,
                                                       brake_mag, self.braking,
                                                       CC.longActive),
                           self.main_bus])
