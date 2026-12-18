@@ -11,7 +11,7 @@
 #define GWM_STEER_ANGLE   0x0a1U  // RX: measured wheel angle + direction
 #define GWM_STEER_TORQUE  0x147U  // RX: driver torque
 #define GWM_WHEEL_SPEEDS  0x13bU  // RX: wheel speeds
-#define GWM_ACC           0x2abU  // RX: cruise state (camera bus)
+#define GWM_ACC           0x2abU  // RX: cruise state (camera bus); TX with long: cluster set speed
 #define GWM_GAS           0x0b5U  // RX: gas pedal
 #define GWM_BRAKE         0x120U  // RX: brake pressed
 
@@ -207,6 +207,9 @@ static safety_config gwm_init(uint16_t param) {
   static const CanMsg GWM_LONG_TX_MSGS[] = {
     {GWM_STEER_CMD, GWM_MAIN_BUS, 64, .check_relay = true},
     {GWM_ACC_CMD,   GWM_MAIN_BUS, 64, .check_relay = true},
+    // the camera's cruise status, relayed with openpilot's set speed in it so the
+    // cluster shows ours. Only the set-speed byte and its block CRC are changed.
+    {GWM_ACC,       GWM_MAIN_BUS, 64, .check_relay = true},
   };
 
   // Frequencies measured off this car (route_c0 segment 40, 60 s).

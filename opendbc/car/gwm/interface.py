@@ -6,6 +6,7 @@ from opendbc.car.gwm.values import WHEEL_SPEED_FACTOR, GwmSafetyFlags
 
 STEER_CMD_ADDR = 0x12b
 ACC_CMD_ADDR = 0x143
+ACC_HUD_ADDR = 0x2ab
 
 
 class CarInterface(CarInterfaceBase):
@@ -42,6 +43,7 @@ class CarInterface(CarInterfaceBase):
     assert isinstance(CS, CarState)
     CS.new_steer_cmds = []
     CS.new_acc_cmds = []
+    CS.new_acc_huds = []
     for _, msgs in can_packets:
       for addr, dat, src in msgs:
         if src == self.cam_bus:
@@ -51,6 +53,8 @@ class CarInterface(CarInterfaceBase):
           elif addr == ACC_CMD_ADDR:
             CS.new_acc_cmds.append(bytes(dat))
             CS.stock_acc_cmd = bytes(dat)
+          elif addr == ACC_HUD_ADDR:
+            CS.new_acc_huds.append(bytes(dat))
         elif src == self.main_echo_bus and addr == STEER_CMD_ADDR:
           CS.update_steer_cmd_echo(bytes(dat))
     return super().update(can_packets)

@@ -4,12 +4,13 @@ import unittest
 from opendbc.can.packer import CANPacker
 from opendbc.car import structs
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.gwm.gwmcan import create_longitudinal_command
+from opendbc.car.gwm.gwmcan import create_acc_hud, create_longitudinal_command
 from opendbc.car.gwm.interface import CarInterface
 from opendbc.car.gwm.values import CAR, CarControllerParams
 
 STEER_CMD = 0x12b
 ACC_CMD = 0x143
+ACC_HUD = 0x2ab
 CAM_BUS = 2
 ECHO_BUS = 128
 DT_NS = 10_000_000  # card runs at 100 Hz
@@ -191,6 +192,73 @@ class TestTargetSpeed(unittest.TestCase):
     P = CarControllerParams
     for set_kph, stock in ((30, 28), (40, 38), (50, 47), (130, 125)):
       assert int(round(P.TARGET_SPEED_SCALE * set_kph + P.TARGET_SPEED_OFFSET)) == stock
+
+
+# a real camera 0x2ab from drive 000000cd: standby, the camera's default set speed
+# of 30 km/h in byte 22, valid CRCs
+REAL_ACC_HUD = bytes.fromhex(
+  "005c4c2800800000d780000000000007ed80128000211e07f400000000000007" +
+  "765000214f2d8007fe24219450000007003c7879e0000000032819e236f38a94")
+
+
+class TestAccHud(unittest.TestCase):
+  def test_builder_reproduces_a_real_frame(self):
+    # writing the value the camera already sent must give back its exact frame,
+    # which pins the byte, the CRC block and its init against real data
+    assert REAL_ACC_HUD[22] == 30
+    assert create_acc_hud(REAL_ACC_HUD, 30) == REAL_ACC_HUD
+    assert create_acc_hud(REAL_ACC_HUD, None) == REAL_ACC_HUD
+
+  def test_builder_changes_only_speed_and_its_crc(self):
+    out = create_acc_hud(REAL_ACC_HUD, 85)
+    assert out[22] == 85
+    assert [i for i in range(64) if out[i] != REAL_ACC_HUD[i]] == [16, 22]
+
+  def _ci(self):
+    CP = CarInterface.get_params(CAR.GWM_HAVAL_H6_PHEV19_MK4, {0: {}, 1: {}, 2: {}}, [],
+                                 alpha_long=True, is_release=False, docs=False)
+    return CarInterface(CP)
+
+  def _huds(self, ci, CC, k):
+    ci.update([(k * DT_NS, [(ACC_HUD, REAL_ACC_HUD, CAM_BUS)])])
+    return [dat for addr, dat, _ in ci.apply(CC.as_reader(), k * DT_NS)[1] if addr == ACC_HUD]
+
+  def test_engaged_shows_openpilot_set_speed(self):
+    ci = self._ci()
+    CC = structs.CarControl()
+    CC.enabled = CC.longActive = True
+    CC.hudControl.setSpeed = 55 * CV.KPH_TO_MS
+    sends = self._huds(ci, CC, 1)
+    assert len(sends) == 1 and sends[0][22] == 55
+
+  def test_disengaged_relays_the_camera_frame(self):
+    ci = self._ci()
+    CC = structs.CarControl()
+    CC.hudControl.setSpeed = 55 * CV.KPH_TO_MS
+    assert self._huds(ci, CC, 1) == [REAL_ACC_HUD]
+    # engaged but no set speed yet (255 km/h): leave the camera's
+    CC.enabled = True
+    CC.hudControl.setSpeed = 255 * CV.KPH_TO_MS
+    assert self._huds(ci, CC, 2) == [REAL_ACC_HUD]
+
+  def test_one_out_per_camera_frame(self):
+    ci = self._ci()
+    CC = structs.CarControl()
+    CC.enabled = True
+    CC.hudControl.setSpeed = 55 * CV.KPH_TO_MS
+    total = 0
+    for k in range(1, 50):
+      msgs = [(ACC_HUD, REAL_ACC_HUD, CAM_BUS)] if k % 10 == 0 else []
+      ci.update([(k * DT_NS, msgs)])
+      total += sum(addr == ACC_HUD for addr, _, _ in ci.apply(CC.as_reader(), k * DT_NS)[1])
+    assert total == 4
+
+  def test_no_hud_without_longitudinal(self):
+    ci = make_ci()
+    CC = structs.CarControl()
+    CC.enabled = True
+    CC.hudControl.setSpeed = 55 * CV.KPH_TO_MS
+    assert self._huds(ci, CC, 1) == []
 
 
 class TestSteerLowPass(unittest.TestCase):

@@ -6,7 +6,7 @@ from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, DT_CTRL, CanBusBase
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_steer_angle_limits_vm
 from opendbc.car.interfaces import CarControllerBase
-from opendbc.car.gwm.gwmcan import create_longitudinal_command, create_steer_command
+from opendbc.car.gwm.gwmcan import create_acc_hud, create_longitudinal_command, create_steer_command
 from opendbc.car.gwm.values import CarControllerParams
 from opendbc.car.vehicle_model import VehicleModel
 
@@ -19,6 +19,7 @@ def get_safety_CP():
 
 STEER_CMD_ADDR = 0x12b
 ACC_CMD_ADDR = 0x143
+ACC_HUD_ADDR = 0x2ab
 
 
 class CarController(CarControllerBase):
@@ -154,6 +155,17 @@ class CarController(CarControllerBase):
                                                       brake_mag, self.braking,
                                                       CC.longActive, target_speed_raw),
                           self.main_bus])
+
+    # Cluster set speed (see gwmcan.create_acc_hud). The panda stops forwarding the
+    # camera's 0x2ab once openpilot owns longitudinal, so every camera frame must go
+    # back out - patched while engaged, verbatim otherwise - exactly once each, for
+    # the same SecOC freshness reason as above.
+    if self.CP.openpilotLongitudinalControl:
+      hud_kph = None
+      if CC.enabled and 0 < CC.hudControl.setSpeed < 70:  # 255 km/h = unset
+        hud_kph = int(round(CC.hudControl.setSpeed * CV.MS_TO_KPH))
+      for stock_frame in CS.new_acc_huds:
+        can_sends.append([ACC_HUD_ADDR, create_acc_hud(stock_frame, hud_kph), self.main_bus])
 
     new_actuators = CC.actuators.as_builder()
     new_actuators.steeringAngleDeg = self.apply_angle_last

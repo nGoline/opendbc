@@ -171,3 +171,38 @@ def create_longitudinal_command(stock_frame: bytes, gas_raw: int, brake_mag: int
     d[cb] = crc8(bytes(d[lo:hi]), STEER_CRC_POLY, init)
 
   return bytes(d)
+
+
+# ---------------------------------------------------------------------------
+# ACC (0x2ab) - the camera's cruise status for the instrument cluster, 10 Hz.
+#
+# Same block layout again: five CRC blocks at bytes 8/16/24/32/40, each over the
+# seven bytes after it, poly 0x1D, inits 0xEB/0xA7/0xA4/0x04/0x48 (each verified
+# 4918/4918 on drive 000000cd), counters in the low nibble of bytes 15..47 step 8.
+# Bytes 56-63 are the SecOC trailer, copied through.
+#
+#   byte 18  ACC_STATE bits 3..5: 1 off (0x0a), 2 standby (0x12), 3 active (0x1a)
+#   byte 22  ACC_SPEED_SELECTION, km/h as the cluster shows it (stock 130 -> 0x82)
+#
+# The cluster draws the set speed from byte 22. The camera does not know openpilot
+# is driving, so it keeps sending its own default of 30 there; we overwrite only
+# that byte and the CRC of its block. The state byte is deliberately left alone:
+# the cluster already shows ICC off ACC_CMD's request, and a standby/active edge
+# in 0x2ab is a likely trigger for the stock "ICC canceled" chime.
+ACC_HUD_SPEED_BYTE = 22
+ACC_HUD_CRC_BYTE = 16
+ACC_HUD_CRC_INIT = 0xA7
+
+
+def create_acc_hud(stock_frame: bytes, set_speed_kph: int | None) -> bytes:
+  """Relay the camera's 0x2ab, with openpilot's set speed in place of its own.
+
+  With set_speed_kph None the frame goes out byte-for-byte as the camera sent it.
+  The counter is not stepped: this frame REPLACES the camera's one-for-one, so the
+  receiver still sees the camera's own sequence.
+  """
+  d = bytearray(stock_frame)
+  if set_speed_kph is not None:
+    d[ACC_HUD_SPEED_BYTE] = max(0, min(0xFE, set_speed_kph))
+    d[ACC_HUD_CRC_BYTE] = crc8(bytes(d[ACC_HUD_CRC_BYTE + 1:ACC_HUD_CRC_BYTE + 8]), STEER_CRC_POLY, ACC_HUD_CRC_INIT)
+  return bytes(d)

@@ -268,7 +268,7 @@ class TestGwmLongitudinalSafety(common.SafetyTestBase):
   MAIN_BUS = 0
   ACC_CMD = 0x143
   BRAKE_OFF_RAW = 140
-  TX_MSGS = [[STEER_CMD, 0], [0x143, 0]]
+  TX_MSGS = [[STEER_CMD, 0], [0x143, 0], [0x2ab, 0]]
 
   def setUp(self):
     self.packer = CANPackerSafety("gwm_haval_h6_phev_mk4")
@@ -325,6 +325,37 @@ class TestGwmLongitudinalSafety(common.SafetyTestBase):
     self.assertTrue(self._tx(self._acc_cmd(8)))
 
 
+class TestGwmAccHudRelay(common.SafetyTestBase):
+  """With longitudinal, openpilot relays the camera's 0x2ab carrying its set speed.
+
+  The camera's own copy must then not reach the car as well - two 0x2ab streams
+  would fight on the cluster and repeat SecOC freshness values. Without
+  longitudinal the camera's goes through untouched and ours is not allowed.
+  """
+  SAFETY_MODEL = None   # each test picks its own flags
+  MAIN_BUS = 0
+  CAM_BUS = 2
+  ACC_HUD = 0x2ab
+
+  def _setup(self, flags):
+    self.safety = libsafety_py.libsafety
+    self.safety.set_safety_hooks(CarParams.SafetyModel.gwm, flags)
+    self.safety.init_tests()
+
+  def test_long_relays_hud(self):
+    self._setup(GwmSafetyFlags.OP_CRUISE | GwmSafetyFlags.LONG_CONTROL)
+    for allowed in (True, False):
+      self.safety.set_controls_allowed(allowed)
+      self.assertTrue(self._tx(libsafety_py.make_CANPacket(self.ACC_HUD, self.MAIN_BUS, bytes(64))))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(self.CAM_BUS, self.ACC_HUD))
+
+  def test_no_long_forwards_camera_hud(self):
+    self._setup(GwmSafetyFlags.OP_CRUISE)
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(libsafety_py.make_CANPacket(self.ACC_HUD, self.MAIN_BUS, bytes(64))))
+    self.assertEqual(self.MAIN_BUS, self.safety.safety_fwd_hook(self.CAM_BUS, self.ACC_HUD))
+
+
 class TestGwmNoLongitudinalSafety(common.SafetyTestBase):
   """Without the LONG_CONTROL flag, ACC_CMD must not be transmittable at all."""
   MAIN_BUS = 0
@@ -353,7 +384,7 @@ class TestGwmLongitudinalEncoding(common.SafetyTestBase):
   frame. Nothing short of an end-to-end check caught it.
   """
   MAIN_BUS = 0
-  TX_MSGS = [[STEER_CMD, 0], [0x143, 0]]
+  TX_MSGS = [[STEER_CMD, 0], [0x143, 0], [0x2ab, 0]]
 
   def setUp(self):
     self.packer = CANPackerSafety("gwm_haval_h6_phev_mk4")
