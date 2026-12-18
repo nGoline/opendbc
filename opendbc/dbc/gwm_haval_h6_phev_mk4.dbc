@@ -41,6 +41,8 @@ BO_ 161 STEER_ANGLE: 8 XXX
  SG_ STEERING_DIRECTION : 16|1@0+ (1,0) [0|1] "" XXX
  SG_ STEERING_RATE : 29|12@0+ (0.004,0) [0|16.38] "deg/s" XXX
  SG_ RATE_DIRECTION : 33|2@0+ (1,0) [0|3] "" XXX
+ SG_ AP_REDUCE_DISTANCE_COMMAND : 44|1@0+ (1,0) [0|1] "" XXX
+ SG_ AP_INCREASE_DISTANCE_COMMAND : 45|1@0+ (1,0) [0|1] "" XXX
  SG_ AP_CANCEL_COMMAND : 46|1@0+ (1,0) [0|1] "" XXX
  SG_ AP_ENABLE_COMMAND : 47|1@0+ (1,0) [0|1] "" XXX
  SG_ COUNTER : 59|4@0+ (1,0) [0|15] "" XXX
@@ -90,6 +92,10 @@ BO_ 683 ACC: 64 XXX
  SG_ DISTANCE_SELECTION : 170|3@0+ (1,0) [0|7] "" XXX
  SG_ ACC_SPEED_SELECTION : 183|8@0+ (1,0) [0|255] "kph" XXX
  SG_ CRUISE_ENGAGED : 380|1@0+ (1,0) [0|1] "" XXX
+
+BO_ 596 WHEEL_ACC_BUTTONS: 8 XXX
+ SG_ AP_DECREASE_SPEED_COMMAND : 16|1@0+ (1,0) [0|1] "" XXX
+ SG_ AP_INCREASE_SPEED_COMMAND : 20|1@0+ (1,0) [0|1] "" XXX
 
 BO_ 199 GEAR_STALK: 8 XXX
  SG_ CRC : 7|8@0+ (1,0) [0|255] "" XXX
@@ -169,6 +175,9 @@ VAL_ 545 GEAR_REAL 0 "P" 1 "D" 2 "N" 3 "R" ;
 VAL_ 573 LKAS_STATE 5 "active" 2 "hands_on_required" 3 "drift_left" 4 "drift_right" ;
 VAL_ 683 CRUISE_STATE 1 "inactive" 2 "available" 3 "engaged" 5 "engaging_icc" ;
 
+CM_ BO_ 596 "Steering wheel cruise speed buttons, 20 Hz on the main bus. Sent whether or not the stock ACC is engaged. Speed + verified on drive 000000cb (12 presses).";
+CM_ SG_ 161 AP_INCREASE_DISTANCE_COMMAND "Following distance + button. Verified on drive 000000cb.";
+CM_ SG_ 161 AP_REDUCE_DISTANCE_COMMAND "Following distance - button. Verified on drive 000000cb.";
 CM_ SG_ 199 GEAR_STALK_POSITION "Enumerated stalk position, always a multiple of 15. Measured over 59494 frames: 1 rest, 3 soft UP, 4 hard UP, 5 soft DOWN, 6 hard DOWN. The stock ACC engages on HARD down - every stock engagement in our captures was preceded by one - and ignores SOFT down entirely, which appeared 9 times and never once with cruise engaged. Soft down is therefore usable as openpilot's own engage gesture without ever starting the stock ACC.";
 CM_ SG_ 199 STALK_DOWN "Set for both soft and hard down. Pair with STALK_FURTHER to tell them apart.";
 CM_ SG_ 199 STALK_FURTHER "The hard detent. DOWN+FURTHER is the stock ACC gesture; DOWN alone is ours.";

@@ -2,7 +2,8 @@ import math
 
 import numpy as np
 
-from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, CanBusBase
+from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, DT_CTRL, CanBusBase
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_steer_angle_limits_vm
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.gwm.gwmcan import create_longitudinal_command, create_steer_command
@@ -35,6 +36,7 @@ class CarController(CarControllerBase):
     # only 0x12b the EPS sees while openpilot is running.
     self.main_bus = CanBusBase(CP, None).offset
     self.apply_angle_last = 0.0
+    self.angle_filtered = 0.0  # low-passed request, see STEER_LPF_TAU_*
     self.VM = VehicleModel(get_safety_CP())
     self.override_active = False
     self.override_counter = 0
@@ -64,6 +66,16 @@ class CarController(CarControllerBase):
 
     lat_active = CC.latActive and not self.override_active
 
+    # Low-pass the request at low speed (STEER_LPF_TAU_*). Runs every 100 Hz loop,
+    # not only on sends, and is reset to the measured wheel while inactive so the
+    # first engaged command starts where the wheel is.
+    if lat_active:
+      tau = float(np.interp(CS.out.vEgo, CarControllerParams.STEER_LPF_TAU_BP, CarControllerParams.STEER_LPF_TAU_V))
+      alpha = DT_CTRL / (tau + DT_CTRL)
+      self.angle_filtered += alpha * (CC.actuators.steeringAngleDeg - self.angle_filtered)
+    else:
+      self.angle_filtered = CS.out.steeringAngleDeg
+
     # One STEER_CMD out per camera STEER_CMD in (see interface.update): the frame
     # carries the camera's SecOC freshness value and MAC, so it must never be
     # repeated or skipped. The camera's 50 Hz is the send rate; a loop that saw no
@@ -74,7 +86,7 @@ class CarController(CarControllerBase):
       # inactive command and what makes the hand-back bumpless: the command sits
       # exactly where the wheel already is.
       apply_angle = apply_steer_angle_limits_vm(
-        CC.actuators.steeringAngleDeg, self.apply_angle_last, CS.out.vEgoRaw,
+        self.angle_filtered, self.apply_angle_last, CS.out.vEgoRaw,
         CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM,
       )
 
@@ -131,11 +143,16 @@ class CarController(CarControllerBase):
                             + P.GAS_PER_SPEED * CS.out.vEgo))
         gas_raw = max(0, gas_raw)
 
+      # openpilot's set speed (cluster units, as the stock ACC's selection is) as
+      # the powertrain's target; see TARGET_SPEED_SCALE
+      set_kph = round(CC.hudControl.setSpeed * CV.MS_TO_KPH)
+      target_speed_raw = int(round(P.TARGET_SPEED_SCALE * set_kph + P.TARGET_SPEED_OFFSET))
+
       for stock_frame in CS.new_acc_cmds:
         can_sends.append([ACC_CMD_ADDR,
                           create_longitudinal_command(stock_frame, gas_raw,
                                                       brake_mag, self.braking,
-                                                      CC.longActive),
+                                                      CC.longActive, target_speed_raw),
                           self.main_bus])
 
     new_actuators = CC.actuators.as_builder()

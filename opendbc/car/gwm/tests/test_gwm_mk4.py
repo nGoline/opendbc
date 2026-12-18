@@ -3,6 +3,8 @@ import unittest
 
 from opendbc.can.packer import CANPacker
 from opendbc.car import structs
+from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.gwm.gwmcan import create_longitudinal_command
 from opendbc.car.gwm.interface import CarInterface
 from opendbc.car.gwm.values import CAR, CarControllerParams
 
@@ -109,6 +111,95 @@ class TestEpsRelease(unittest.TestCase):
     self.run_frames(200, eps_requested=1, driver_torque=0, requesting=True)
     # echo stops (we stopped transmitting); a release now is not ours
     assert not any(self.run_frames(200, eps_requested=2, driver_torque=0, requesting=None))
+
+
+ButtonType = structs.CarState.ButtonEvent.Type
+
+
+class TestTargetSpeed(unittest.TestCase):
+  def test_builder_writes_target_speed_into_byte_14(self):
+    stock = bytearray(64)
+    stock[14] = 7                       # the idle camera's copy of the current speed
+    out = create_longitudinal_command(bytes(stock), 2000, 0, False, True, 38)
+    assert out[14] == 38
+    # inactive: the camera's frame is left alone
+    assert create_longitudinal_command(bytes(stock), 2000, 0, False, False, 38)[14] == 7
+
+  def test_set_speed_reaches_the_powertrain(self):
+    # stock ACC holds round(0.97 * set - 1.1): set 40 -> 38 (drive 000000c8)
+    CP = CarInterface.get_params(CAR.GWM_HAVAL_H6_PHEV19_MK4, {0: {}, 1: {}, 2: {}}, [],
+                                 alpha_long=True, is_release=False, docs=False)
+    ci = CarInterface(CP)
+    CC = structs.CarControl()
+    CC.enabled = CC.longActive = True
+    CC.actuators.accel = 1.0
+    CC.hudControl.setSpeed = 40 * CV.KPH_TO_MS
+    ci.update([(DT_NS, [(ACC_CMD, camera_frame(0), CAM_BUS)])])
+    sends = [dat for addr, dat, _ in ci.apply(CC.as_reader(), DT_NS)[1] if addr == ACC_CMD]
+    assert len(sends) == 1 and sends[0][14] == 38
+
+  def test_mapping_matches_every_measured_stock_point(self):
+    P = CarControllerParams
+    for set_kph, stock in ((30, 28), (40, 38), (50, 47), (130, 125)):
+      assert int(round(P.TARGET_SPEED_SCALE * set_kph + P.TARGET_SPEED_OFFSET)) == stock
+
+
+class TestSteerLowPass(unittest.TestCase):
+  def _run(self, frames, target):
+    ci = make_ci()                      # no wheel-speed frames, so vEgo = 0: full filtering
+    CC = structs.CarControl()
+    CC.latActive = True
+    CC.actuators.steeringAngleDeg = target
+    out = []
+    for k in range(1, frames + 1):
+      ci.update([(k * DT_NS, [(STEER_CMD, camera_frame(k), CAM_BUS)])])
+      out.append(ci.apply(CC.as_reader(), k * DT_NS)[0].steeringAngleDeg)
+    return out
+
+  def test_low_speed_request_is_smoothed(self):
+    out = self._run(60, 4.0)
+    assert out[0] < 0.5                 # one 10 ms step of a 0.15 s filter: ~6%, not the rate limit
+    assert out[-1] > 3.6                # but it still gets there (~0.6 s)
+
+  def test_filter_follows_the_wheel_while_inactive(self):
+    ci = make_ci()
+    CC = structs.CarControl().as_reader()
+    ci.update([(DT_NS, [(STEER_CMD, camera_frame(0), CAM_BUS)])])
+    ci.apply(CC, DT_NS)
+    assert ci.CC.angle_filtered == ci.CS.out.steeringAngleDeg
+
+
+class TestWheelButtons(unittest.TestCase):
+  def setUp(self):
+    self.ci = make_ci()
+    self.packer = CANPacker("gwm_haval_h6_phev_mk4")
+    self.t = 0
+
+  def _step(self, speed_up=0, speed_down=0, dist_up=0, dist_down=0):
+    self.t += DT_NS
+    msgs = [self.packer.make_can_msg("WHEEL_ACC_BUTTONS", 0, {"AP_INCREASE_SPEED_COMMAND": speed_up,
+                                                             "AP_DECREASE_SPEED_COMMAND": speed_down}),
+            self.packer.make_can_msg("STEER_ANGLE", 0, {"AP_INCREASE_DISTANCE_COMMAND": dist_up,
+                                                       "AP_REDUCE_DISTANCE_COMMAND": dist_down})]
+    return [(b.type, b.pressed) for b in self.ci.update([(self.t, msgs)]).buttonEvents]
+
+  def _press(self, **kw):
+    self._step()
+    return self._step(**kw) + self._step()
+
+  def test_speed_buttons(self):
+    assert self._press(speed_up=1) == [(ButtonType.accelCruise, True), (ButtonType.accelCruise, False)]
+    assert self._press(speed_down=1) == [(ButtonType.decelCruise, True), (ButtonType.decelCruise, False)]
+
+  def test_both_distance_buttons_cycle_personality(self):
+    for kw in ({"dist_up": 1}, {"dist_down": 1}):
+      assert self._press(**kw) == [(ButtonType.gapAdjustCruise, True), (ButtonType.gapAdjustCruise, False)]
+
+  def test_speed_buttons_never_engage(self):
+    self._step()
+    self._step(speed_up=1)
+    self.ci.update([(self.t + DT_NS, [])])
+    assert not self.ci.CS.update_button_enable([structs.CarState.ButtonEvent(type=ButtonType.accelCruise, pressed=False)])
 
 
 if __name__ == "__main__":

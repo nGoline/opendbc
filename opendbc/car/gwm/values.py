@@ -75,6 +75,15 @@ class CarControllerParams:
   # engages, and for forces too light to trigger it.
   MAX_ANGLE_ERROR = 8.0  # deg
 
+  # Low-pass on the requested angle, faded out with speed. At low speed the
+  # wheel angle for a given curvature is ~curvature * wheelbase * steerRatio, so
+  # the model's small curvature noise becomes degrees of wheel: drive 000000cb
+  # showed 3-5 deg of 2-5 Hz back-and-forth below 15 km/h, 0.6 deg above 30.
+  # Replayed on that drive, tau 0.15 s cut it ~3x for 40-120 ms of lag. Faded to
+  # zero by 40 km/h so highway response is unchanged.
+  STEER_LPF_TAU_BP = [0., 4.2, 8.3, 11.1]   # m/s (0, 15, 30, 40 km/h)
+  STEER_LPF_TAU_V = [0.15, 0.15, 0.08, 0.]  # s
+
   # --- driver override -------------------------------------------------------
   # openpilot STOPS COMMANDING when the driver takes the wheel, as Tesla does
   # (lat_active = CC.latActive and hands_on_level < 3). The limiter then returns
@@ -148,6 +157,17 @@ class CarControllerParams:
 
   ACCEL_MIN = -3.5           # m/s^2
   ACCEL_MAX = 2.0            # m/s^2
+
+  # ACC_CMD byte 14 is the target speed the powertrain will accelerate towards,
+  # NOT the current speed. Measured with the stock ACC active, in gas and brake mode
+  # alike: set 30/40/50 -> 28/38/47 (drive 000000c8) and set 130 -> 125 (000000bb).
+  # round(0.97 * set - 1.1) reproduces all four. While idle the camera fills the
+  # byte with the current speed instead. Copying the idle
+  # frame told the powertrain "target = where you already are", and below ~15 km/h
+  # it refused to accelerate: drive 000000cb commanded +2.0 m/s^2 (GAS_CMD ~4500,
+  # well above the ~2300 the stock ACC pulls away with) and the car crept at 8 km/h.
+  TARGET_SPEED_SCALE = 0.97
+  TARGET_SPEED_OFFSET = -1.1  # km/h
 
   # EPS_FAULT_PERMANENT toggles spuriously in normal operation, so it only counts
   # as a fault once it has been continuously set for ~1 s.

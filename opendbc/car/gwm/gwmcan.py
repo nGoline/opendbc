@@ -132,7 +132,7 @@ def _set_brake_gas_state(d: bytearray, braking: bool) -> None:
 
 
 def create_longitudinal_command(stock_frame: bytes, gas_raw: int, brake_mag: int,
-                                braking: bool, active: bool) -> bytes:
+                                braking: bool, active: bool, target_speed_raw: int | None = None) -> bytes:
   """Patch the camera's ACC_CMD with our gas/brake demand, counters and CRCs.
 
   UNITS. `gas_raw` is the GAS_CMD field exactly as it goes on the wire, and
@@ -157,6 +157,11 @@ def create_longitudinal_command(stock_frame: bytes, gas_raw: int, brake_mag: int
     d[28] = graw & 0xFF
 
     _set_brake_gas_state(d, braking)
+
+    # byte 14: the target speed the powertrain accelerates towards (see
+    # CarControllerParams.TARGET_SPEED_SCALE). Inside the byte-8 CRC block.
+    if target_speed_raw is not None:
+      d[14] = max(0, min(0xFF, target_speed_raw))
 
   # every block carries its own counter, stepped one past the camera's
   for i in ACC_COUNTERS:

@@ -52,6 +52,7 @@ class CarState(CarStateBase):
     # openpilot-owned engagement (pcmCruise=False) from the stalk
     self.engage_request = False
     self.prev_cancel = 0
+    self.prev_cruise_button = 0
     self.prev_soft_down = False
     self.prev_gear_d = False
     self.engage_latch = False
@@ -188,6 +189,24 @@ class CarState(CarStateBase):
     cancel = int(bool(cp.vl['STEER_ANGLE']['AP_CANCEL_COMMAND']))
     ret.buttonEvents = create_button_events(cancel, self.prev_cancel, {1: ButtonType.cancel})
     self.prev_cancel = cancel
+
+    # Wheel speed +/- and the following-distance buttons. With openpilot owning
+    # engagement the set speed starts at max(vEgo, 40 km/h) and only these events
+    # move it, and personality only changes on gapAdjustCruise - without them both
+    # were stuck (drive 000000cb: set speed 40 km/h, aggressive, the whole drive).
+    # They never engage: update_button_enable() only returns the soft-down gesture.
+    # Both distance buttons map to gapAdjustCruise, which cycles the personality.
+    if cp.vl['WHEEL_ACC_BUTTONS']['AP_INCREASE_SPEED_COMMAND']:
+      cruise_button = 1
+    elif cp.vl['WHEEL_ACC_BUTTONS']['AP_DECREASE_SPEED_COMMAND']:
+      cruise_button = 2
+    elif cp.vl['STEER_ANGLE']['AP_INCREASE_DISTANCE_COMMAND'] or cp.vl['STEER_ANGLE']['AP_REDUCE_DISTANCE_COMMAND']:
+      cruise_button = 3
+    else:
+      cruise_button = 0
+    ret.buttonEvents = [*ret.buttonEvents, *create_button_events(cruise_button, self.prev_cruise_button, {
+      1: ButtonType.accelCruise, 2: ButtonType.decelCruise, 3: ButtonType.gapAdjustCruise})]
+    self.prev_cruise_button = cruise_button
     ret.cruiseState.standstill = ret.standstill and ret.cruiseState.enabled
     # The stock ACC's set speed, which openpilot displays. Leaving this at -1 fed
     # openpilot a nonsense negative speed. ACC_SPEED_SELECTION is byte 22 of 0x2ab
