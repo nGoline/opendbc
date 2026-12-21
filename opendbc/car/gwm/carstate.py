@@ -188,7 +188,7 @@ class CarState(CarStateBase):
     # and hard UP gestures set it. car_specific turns a cancel ButtonEvent into
     # buttonCancel on either edge when pcmCruise is False.
     cancel = int(bool(cp.vl['STEER_ANGLE']['AP_CANCEL_COMMAND']))
-    ret.buttonEvents = create_button_events(cancel, self.prev_cancel, {1: ButtonType.cancel})
+    cancel_events = create_button_events(cancel, self.prev_cancel, {1: ButtonType.cancel})
     self.prev_cancel = cancel
 
     # Wheel speed +/- and the following-distance buttons. With openpilot owning
@@ -205,9 +205,17 @@ class CarState(CarStateBase):
       cruise_button = 3
     else:
       cruise_button = 0
-    ret.buttonEvents = [*ret.buttonEvents, *create_button_events(cruise_button, self.prev_cruise_button, {
-      1: ButtonType.accelCruise, 2: ButtonType.decelCruise, 3: ButtonType.gapAdjustCruise})]
+    cruise_events = create_button_events(cruise_button, self.prev_cruise_button, {
+      1: ButtonType.accelCruise, 2: ButtonType.decelCruise, 3: ButtonType.gapAdjustCruise})
     self.prev_cruise_button = cruise_button
+
+    # Assign the list ONCE. CarState is a capnp builder: assigning a list field
+    # orphans the previous list, so `ret.buttonEvents = [*ret.buttonEvents, ...]`
+    # reads elements back out of a list that is then thrown away and they come out
+    # zeroed - type unknown, pressed False. That ate every stalk cancel: the panda
+    # left controls on AP_CANCEL and openpilot never saw it (Controls Mismatch,
+    # route 000000cf at 30.38 min).
+    ret.buttonEvents = [*cancel_events, *cruise_events]
     ret.cruiseState.standstill = ret.standstill and ret.cruiseState.enabled
     # The stock ACC's set speed, which openpilot displays. Leaving this at -1 fed
     # openpilot a nonsense negative speed. ACC_SPEED_SELECTION is byte 22 of 0x2ab

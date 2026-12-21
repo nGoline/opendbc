@@ -322,6 +322,27 @@ class TestWheelButtons(unittest.TestCase):
     for kw in ({"dist_up": 1}, {"dist_down": 1}):
       assert self._press(**kw) == [(ButtonType.gapAdjustCruise, True), (ButtonType.gapAdjustCruise, False)]
 
+  def _cancel_step(self, cancel):
+    self.t += DT_NS
+    msgs = [self.packer.make_can_msg("STEER_ANGLE", 0, {"AP_CANCEL_COMMAND": cancel})]
+    return [(b.type, b.pressed) for b in self.ci.update([(self.t, msgs)]).buttonEvents]
+
+  def test_stalk_cancel_reaches_openpilot(self):
+    # The cancel event used to be built, then read back out of a capnp list that
+    # was being replaced, and arrived as (unknown, False): the panda left controls
+    # and openpilot did not (route 000000cf, Controls Mismatch).
+    self._cancel_step(0)
+    assert self._cancel_step(1) == [(ButtonType.cancel, True)]
+    assert self._cancel_step(0) == [(ButtonType.cancel, False)]
+
+  def test_cancel_and_a_wheel_button_in_one_frame(self):
+    self._cancel_step(0)
+    self.t += DT_NS
+    msgs = [self.packer.make_can_msg("STEER_ANGLE", 0, {"AP_CANCEL_COMMAND": 1}),
+            self.packer.make_can_msg("WHEEL_ACC_BUTTONS", 0, {"AP_INCREASE_SPEED_COMMAND": 1})]
+    ev = [(b.type, b.pressed) for b in self.ci.update([(self.t, msgs)]).buttonEvents]
+    assert ev == [(ButtonType.cancel, True), (ButtonType.accelCruise, True)]
+
   def test_speed_buttons_never_engage(self):
     self._step()
     self._step(speed_up=1)
