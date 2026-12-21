@@ -6,7 +6,7 @@ from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, DT_CTRL, CanBusBase
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_steer_angle_limits_vm
 from opendbc.car.interfaces import CarControllerBase
-from opendbc.car.gwm.gwmcan import create_acc_hud, create_longitudinal_command, create_steer_command
+from opendbc.car.gwm.gwmcan import create_acc_hud, create_lateral_state, create_longitudinal_command, create_steer_command
 from opendbc.car.gwm.values import CarControllerParams
 from opendbc.car.vehicle_model import VehicleModel
 
@@ -20,6 +20,7 @@ def get_safety_CP():
 STEER_CMD_ADDR = 0x12b
 ACC_CMD_ADDR = 0x143
 ACC_HUD_ADDR = 0x2ab
+LAT_STATE_ADDR = 0x23d
 
 
 class CarController(CarControllerBase):
@@ -166,6 +167,12 @@ class CarController(CarControllerBase):
         hud_kph = int(round(CC.hudControl.setSpeed * CV.MS_TO_KPH))
       for stock_frame in CS.new_acc_huds:
         can_sends.append([ACC_HUD_ADDR, create_acc_hud(stock_frame, hud_kph), self.main_bus])
+
+    # Camera lane-keeping status (see gwmcan.create_lateral_state). The panda does
+    # not forward the camera's 0x23d, so every frame goes back out exactly once,
+    # with the camera's hands-off warning cleared while openpilot is engaged.
+    for stock_frame in CS.new_lat_states:
+      can_sends.append([LAT_STATE_ADDR, create_lateral_state(stock_frame, CC.enabled), self.main_bus])
 
     new_actuators = CC.actuators.as_builder()
     new_actuators.steeringAngleDeg = self.apply_angle_last

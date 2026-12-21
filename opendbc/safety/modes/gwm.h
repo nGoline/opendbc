@@ -12,6 +12,7 @@
 #define GWM_STEER_TORQUE  0x147U  // RX: driver torque
 #define GWM_WHEEL_SPEEDS  0x13bU  // RX: wheel speeds
 #define GWM_ACC           0x2abU  // RX: cruise state (camera bus); TX with long: cluster set speed
+#define GWM_LAT_STATE     0x23dU  // TX: camera lane-keeping status relayed, hands-off warning cleared
 #define GWM_GAS           0x0b5U  // RX: gas pedal
 #define GWM_BRAKE         0x120U  // RX: brake pressed
 
@@ -201,11 +202,18 @@ static safety_config gwm_init(uint16_t param) {
   safety_setup.gwm_op_cruise = GET_FLAG(param, GWM_FLAG_OP_CRUISE);
   safety_setup.gwm_long = GET_FLAG(param, GWM_FLAG_LONG_CONTROL);
   safety.gwm_engage_prev = false;
+  // GWM_LAT_STATE: openpilot relays every camera 0x23d to the car, clearing only the
+  // camera's hands-off warning bits (and that block's CRC) while engaged - the
+  // camera keeps nagging for wheel torque while openpilot steers, and openpilot's
+  // own driver monitoring replaces it. check_relay stops the camera's copy being
+  // forwarded as well, which would put two streams on the cluster.
   static const CanMsg GWM_TX_MSGS[] = {
     {GWM_STEER_CMD, GWM_MAIN_BUS, 64, .check_relay = true},
+    {GWM_LAT_STATE, GWM_MAIN_BUS, 64, .check_relay = true},
   };
   static const CanMsg GWM_LONG_TX_MSGS[] = {
     {GWM_STEER_CMD, GWM_MAIN_BUS, 64, .check_relay = true},
+    {GWM_LAT_STATE, GWM_MAIN_BUS, 64, .check_relay = true},
     {GWM_ACC_CMD,   GWM_MAIN_BUS, 64, .check_relay = true},
     // the camera's cruise status, relayed with openpilot's set speed in it so the
     // cluster shows ours. Only the set-speed byte and its block CRC are changed.

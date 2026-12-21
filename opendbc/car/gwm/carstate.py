@@ -40,6 +40,7 @@ class CarState(CarStateBase):
     self.new_steer_cmds: list[bytes] = []
     self.new_acc_cmds: list[bytes] = []
     self.new_acc_huds: list[bytes] = []
+    self.new_lat_states: list[bytes] = []
     # whether the STEER_CMD we last transmitted asked the EPS to steer, read back
     # from pandad's echo of our own frame, and how long ago that echo arrived
     self.steer_cmd_active = False

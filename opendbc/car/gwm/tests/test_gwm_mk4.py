@@ -4,7 +4,7 @@ import unittest
 from opendbc.can.packer import CANPacker
 from opendbc.car import structs
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.gwm.gwmcan import create_acc_hud, create_longitudinal_command
+from opendbc.car.gwm.gwmcan import create_acc_hud, create_lateral_state, create_longitudinal_command, crc8
 from opendbc.car.gwm.interface import CarInterface
 from opendbc.car.gwm.values import CAR, CarControllerParams
 
@@ -259,6 +259,55 @@ class TestAccHud(unittest.TestCase):
     CC.enabled = True
     CC.hudControl.setSpeed = 55 * CV.KPH_TO_MS
     assert self._huds(ci, CC, 1) == []
+
+
+# real camera 0x23d frames from drive 000000d0 seg 49: one raising the hands-off
+# warning (byte 19 = 0x30) and an ordinary one, both with valid CRCs
+REAL_LAT_STATE_WARN = bytes.fromhex(
+  "00000000000000004011000000000009fd5a583000000009d57b62826879ea09" +
+  "99800d8700000009000000000000000000000000000000000324c62d1b3661f3")
+REAL_LAT_STATE = bytes.fromhex(
+  "0000000000000000b511000000000000275a5800000000000c8002826dca5600" +
+  "df800ddb00000000000000000000000000000000000000000957806012395b68")
+LAT_STATE = 0x23d
+
+
+class TestLateralStateRelay(unittest.TestCase):
+  def test_real_frames_have_valid_crc(self):
+    for f in (REAL_LAT_STATE_WARN, REAL_LAT_STATE):
+      assert crc8(f[17:24], 0x1D, 0x5E) == f[16]
+
+  def test_warning_cleared_with_a_valid_crc(self):
+    d = create_lateral_state(REAL_LAT_STATE_WARN, True)
+    assert d[19] & 0x30 == 0
+    assert crc8(d[17:24], 0x1D, 0x5E) == d[16]
+    # nothing but the warning bits and their block's CRC changes
+    diff = [i for i in range(64) if d[i] != REAL_LAT_STATE_WARN[i]]
+    assert diff == [16, 19]
+
+  def test_verbatim_when_not_suppressing_or_nothing_to_clear(self):
+    assert create_lateral_state(REAL_LAT_STATE_WARN, False) == REAL_LAT_STATE_WARN
+    assert create_lateral_state(REAL_LAT_STATE, True) == REAL_LAT_STATE
+
+  def _sent(self, ci, CC, k, frame):
+    ci.update([(k * DT_NS, [(LAT_STATE, frame, CAM_BUS)])])
+    return [dat for addr, dat, bus in ci.apply(CC.as_reader(), k * DT_NS)[1] if addr == LAT_STATE]
+
+  def test_one_out_per_camera_frame_engaged_or_not(self):
+    ci = make_ci()
+    for enabled in (True, False):
+      CC = structs.CarControl()
+      CC.enabled = CC.latActive = enabled
+      out = self._sent(ci, CC, 1 if enabled else 2, REAL_LAT_STATE_WARN)
+      assert len(out) == 1
+      assert (out[0][19] & 0x30 == 0) == enabled
+
+  def test_nothing_sent_without_a_camera_frame(self):
+    ci = make_ci()
+    CC = structs.CarControl()
+    CC.enabled = True
+    ci.update([(DT_NS, [])])
+    assert not [a for a, _, _ in ci.apply(CC.as_reader(), DT_NS)[1] if a == LAT_STATE]
 
 
 class TestSteerLowPass(unittest.TestCase):

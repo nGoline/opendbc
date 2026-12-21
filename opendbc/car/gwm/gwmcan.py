@@ -194,6 +194,43 @@ ACC_HUD_CRC_BYTE = 16
 ACC_HUD_CRC_INIT = 0xA7
 
 
+# ---------------------------------------------------------------------------
+# LATERAL_STATE (0x23d) - the camera's lane-keeping status for the cluster, 20 Hz.
+#
+# Same block layout: CRC-8 poly 0x1D at bytes 0/8/16/24/32/40/48 over the seven
+# bytes after each, inits 0x00/0x49/0x5E/0x12/0xC6/0x00/0x00 (each verified
+# 1200/1200 on drive 000000d0 seg 49). SecOC trailer at 56-63, copied through.
+#
+#   byte 17 bits 3..5  LKAS_STATE
+#   byte 19 bits 4..5  HANDS_OFF_WARNING: 3 while the cluster shows "Perdendo o
+#                      controle. Assuma a direcao" and chimes
+#
+# The camera keeps running its own hands-on monitor while openpilot steers. It
+# raises the warning after a stretch of low driver torque and clears it once the
+# torque crosses ~30-50 raw - on drive 000000d0 it fired 26 times in 13 minutes of
+# hands-off highway (40-53 min), every one cleared by a touch of the wheel, while
+# the EPS kept executing our angle throughout (EPS_STEER_REQUESTED stayed 1). It
+# is not attached to anything that steers. openpilot has its own driver monitoring
+# (the cabin camera), so while engaged we relay the frame with the warning cleared.
+LAT_STATE_WARN_BYTE = 19
+LAT_STATE_WARN_MASK = 0x30
+LAT_STATE_CRC_BYTE = 16
+LAT_STATE_CRC_INIT = 0x5E
+
+
+def create_lateral_state(stock_frame: bytes, suppress_hands_off: bool) -> bytes:
+  """Relay the camera's 0x23d, optionally with the hands-off warning cleared.
+
+  Like create_acc_hud: one out per camera frame in, counter untouched, so the
+  cluster still sees the camera's own sequence. Unchanged frames go out verbatim.
+  """
+  d = bytearray(stock_frame)
+  if suppress_hands_off and d[LAT_STATE_WARN_BYTE] & LAT_STATE_WARN_MASK:
+    d[LAT_STATE_WARN_BYTE] &= ~LAT_STATE_WARN_MASK & 0xFF
+    d[LAT_STATE_CRC_BYTE] = crc8(bytes(d[LAT_STATE_CRC_BYTE + 1:LAT_STATE_CRC_BYTE + 8]), STEER_CRC_POLY, LAT_STATE_CRC_INIT)
+  return bytes(d)
+
+
 def create_acc_hud(stock_frame: bytes, set_speed_kph: int | None) -> bytes:
   """Relay the camera's 0x2ab, with openpilot's set speed in place of its own.
 

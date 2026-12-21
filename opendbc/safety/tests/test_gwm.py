@@ -12,6 +12,7 @@ import opendbc.safety.tests.common as common
 from opendbc.safety.tests.common import CANPackerSafety, away_round, round_speed
 
 STEER_CMD = 0x12b
+LAT_STATE = 0x23d
 
 
 class PandaLateralLimits:
@@ -25,9 +26,9 @@ class PandaLateralLimits:
 
 
 class TestGwmSafety(common.CarSafetyTest, common.AngleSteeringSafetyTest):
-  RELAY_MALFUNCTION_ADDRS = {0: (STEER_CMD,)}
-  FWD_BLACKLISTED_ADDRS = {2: [STEER_CMD]}
-  TX_MSGS = [[STEER_CMD, 0]]
+  RELAY_MALFUNCTION_ADDRS = {0: (STEER_CMD, LAT_STATE)}
+  FWD_BLACKLISTED_ADDRS = {2: [STEER_CMD, LAT_STATE]}
+  TX_MSGS = [[STEER_CMD, 0], [LAT_STATE, 0]]
 
   MAIN_BUS = 0
   CAM_BUS = 2
@@ -184,7 +185,7 @@ class TestGwmOpCruiseSafety(common.SafetyTestBase):
   """
   MAIN_BUS = 0
   CAM_BUS = 2
-  TX_MSGS = [[STEER_CMD, 0]]
+  TX_MSGS = [[STEER_CMD, 0], [LAT_STATE, 0]]
 
   def setUp(self):
     self.packer = CANPackerSafety("gwm_haval_h6_phev_mk4")
@@ -268,7 +269,7 @@ class TestGwmLongitudinalSafety(common.SafetyTestBase):
   MAIN_BUS = 0
   ACC_CMD = 0x143
   BRAKE_OFF_RAW = 140
-  TX_MSGS = [[STEER_CMD, 0], [0x143, 0], [0x2ab, 0]]
+  TX_MSGS = [[STEER_CMD, 0], [LAT_STATE, 0], [0x143, 0], [0x2ab, 0]]
 
   def setUp(self):
     self.packer = CANPackerSafety("gwm_haval_h6_phev_mk4")
@@ -356,10 +357,28 @@ class TestGwmAccHudRelay(common.SafetyTestBase):
     self.assertEqual(self.MAIN_BUS, self.safety.safety_fwd_hook(self.CAM_BUS, self.ACC_HUD))
 
 
+class TestGwmLateralStateRelay(common.SafetyTestBase):
+  """openpilot relays the camera's 0x23d with its hands-off warning cleared, in both
+  configurations, so the camera's own copy must never reach the car as well."""
+  SAFETY_MODEL = None   # the test picks its own flags
+  MAIN_BUS = 0
+  CAM_BUS = 2
+
+  def test_relayed_in_both_configs(self):
+    for flags in (GwmSafetyFlags.OP_CRUISE, GwmSafetyFlags.OP_CRUISE | GwmSafetyFlags.LONG_CONTROL):
+      self.safety = libsafety_py.libsafety
+      self.safety.set_safety_hooks(CarParams.SafetyModel.gwm, flags)
+      self.safety.init_tests()
+      for allowed in (True, False):
+        self.safety.set_controls_allowed(allowed)
+        self.assertTrue(self._tx(libsafety_py.make_CANPacket(LAT_STATE, self.MAIN_BUS, bytes(64))))
+      self.assertEqual(-1, self.safety.safety_fwd_hook(self.CAM_BUS, LAT_STATE))
+
+
 class TestGwmNoLongitudinalSafety(common.SafetyTestBase):
   """Without the LONG_CONTROL flag, ACC_CMD must not be transmittable at all."""
   MAIN_BUS = 0
-  TX_MSGS = [[STEER_CMD, 0]]
+  TX_MSGS = [[STEER_CMD, 0], [LAT_STATE, 0]]
 
   def setUp(self):
     self.packer = CANPackerSafety("gwm_haval_h6_phev_mk4")
@@ -384,7 +403,7 @@ class TestGwmLongitudinalEncoding(common.SafetyTestBase):
   frame. Nothing short of an end-to-end check caught it.
   """
   MAIN_BUS = 0
-  TX_MSGS = [[STEER_CMD, 0], [0x143, 0], [0x2ab, 0]]
+  TX_MSGS = [[STEER_CMD, 0], [LAT_STATE, 0], [0x143, 0], [0x2ab, 0]]
 
   def setUp(self):
     self.packer = CANPackerSafety("gwm_haval_h6_phev_mk4")
