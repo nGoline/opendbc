@@ -63,6 +63,9 @@ class CarController(CarControllerBase):
     self.main_bus = CanBusBase(CP, None).offset
     self.apply_angle_last = 0.0
     self.angle_filtered = 0.0  # low-passed request, see STEER_LPF_TAU_*
+    self.steer_trim = 0.0      # deg, see TRIM_*
+    self.angle_prev = 0.0
+    self.angle_rate = 0.0      # deg/s, from the measured angle (STEERING_RATE reads ~60x low)
     self.VM = VehicleModel(get_safety_CP())
     self.override_active = False
     self.override_counter = 0
@@ -107,6 +110,19 @@ class CarController(CarControllerBase):
     else:
       self.angle_filtered = CS.out.steeringAngleDeg
 
+    # Steady-state tracking trim (CarControllerParams.TRIM_*), every loop.
+    P = CarControllerParams
+    rate = (CS.out.steeringAngleDeg - self.angle_prev) / DT_CTRL
+    self.angle_prev = CS.out.steeringAngleDeg
+    self.angle_rate += DT_CTRL / (0.2 + DT_CTRL) * (rate - self.angle_rate)
+    err = self.angle_filtered - CS.out.steeringAngleDeg
+    if lat_active and CS.out.vEgo > P.TRIM_MIN_SPEED:
+      if (abs(self.angle_rate) < P.TRIM_MAX_RATE and abs(err) < P.TRIM_MAX_ERROR
+          and abs(CS.out.steeringTorque) < P.TRIM_MAX_TORQUE):
+        self.steer_trim = float(np.clip(self.steer_trim + err * DT_CTRL / P.TRIM_TAU, -P.TRIM_MAX, P.TRIM_MAX))
+    elif CS.out.vEgo <= P.TRIM_MIN_SPEED:
+      self.steer_trim -= self.steer_trim * DT_CTRL / P.TRIM_TAU
+
     # One STEER_CMD out per camera STEER_CMD in (see interface.update): the frame
     # carries the camera's SecOC freshness value and MAC, so it must never be
     # repeated or skipped. The camera's 50 Hz is the send rate; a loop that saw no
@@ -117,7 +133,7 @@ class CarController(CarControllerBase):
       # inactive command and what makes the hand-back bumpless: the command sits
       # exactly where the wheel already is.
       apply_angle = apply_steer_angle_limits_vm(
-        self.angle_filtered, self.apply_angle_last, CS.out.vEgoRaw,
+        self.angle_filtered + self.steer_trim, self.apply_angle_last, CS.out.vEgoRaw,
         CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM,
       )
 

@@ -419,6 +419,42 @@ class TestLateralStateRelay(unittest.TestCase):
     assert not [a for a, _, _ in ci.apply(CC.as_reader(), DT_NS)[1] if a == LAT_STATE]
 
 
+class TestSteerTrim(unittest.TestCase):
+  """An EPS that settles a fixed offset away from what it is sent, as this one
+  does (0.3-0.4 deg left at highway speed): the trim must close the gap."""
+  def _run(self, seconds, offset=0.4, request=0.5, v=28., torque=0., ci=None):
+    ci = ci or make_ci()
+    CC = structs.CarControl()
+    CC.enabled = CC.latActive = True
+    CC.actuators.steeringAngleDeg = request
+    sent = request
+    for k in range(int(seconds * 100)):
+      ci.update([(k * DT_NS, [(STEER_CMD, camera_frame(k), CAM_BUS)] if k % 2 == 0 else [])])
+      ci.CS.out.vEgo = ci.CS.out.vEgoRaw = v
+      ci.CS.out.steeringAngleDeg = sent + offset
+      ci.CS.out.steeringTorque = torque
+      sent = ci.apply(CC.as_reader(), k * DT_NS)[0].steeringAngleDeg
+    return ci, sent
+
+  def test_offset_is_closed(self):
+    ci, sent = self._run(20)
+    assert abs((sent + 0.4) - 0.5) < 0.05, f"wheel {sent + 0.4:.2f} vs request 0.5"
+
+  def test_trim_is_bounded(self):
+    ci, _ = self._run(30, offset=5.0)
+    assert abs(ci.CC.steer_trim) <= CarControllerParams.TRIM_MAX
+
+  def test_no_learning_with_hands_on(self):
+    ci, _ = self._run(10, torque=100)
+    assert ci.CC.steer_trim == 0.
+
+  def test_bleeds_away_at_low_speed(self):
+    ci, _ = self._run(20)
+    learned = ci.CC.steer_trim
+    ci, _ = self._run(10, v=3., ci=ci)
+    assert abs(ci.CC.steer_trim) < abs(learned) * 0.1
+
+
 class TestSteerLowPass(unittest.TestCase):
   def _run(self, frames, target):
     ci = make_ci()                      # no wheel-speed frames, so vEgo = 0: full filtering

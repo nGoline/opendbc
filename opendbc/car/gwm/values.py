@@ -85,6 +85,22 @@ class CarControllerParams:
   STEER_LPF_TAU_BP = [0., 10 / 3.6, 15 / 3.6]   # m/s (0, 10, 15 km/h)
   STEER_LPF_TAU_V = [0.15, 0.15, 0.]           # s
 
+  # Steady-state tracking trim. The EPS position loop does not quite reach the
+  # angle we send: across 122k steady frames of drives 000000ce/cf/d0 the wheel sat
+  # 0.3-0.4 deg LEFT of the command above 60 km/h (about 0 below 40), and short of
+  # it by ~3% of the angle in curves. The model sees the drift and asks for a
+  # right correction (+1.1e-4 1/m of desired curvature on the highway, achieving a
+  # third of it), and the car settles where its correction balances the error:
+  # 15-25 cm left of the lane centre at 60-140 km/h, hardly dependent on road roll
+  # (-2..-3 cm/deg). A slow integral on request - measured, gated to steady,
+  # hands-off steering, puts the wheel where it was asked to be.
+  TRIM_TAU = 3.0              # s
+  TRIM_MAX = 1.5              # deg
+  TRIM_MIN_SPEED = 30 / 3.6   # m/s; below this the error is ~0, and the trim bleeds away
+  TRIM_MAX_RATE = 5.0         # deg/s of wheel rate: only learn from steady steering
+  TRIM_MAX_ERROR = 3.0        # deg: larger is a transient, not an offset
+  TRIM_MAX_TORQUE = 40        # raw driver torque: hands off
+
   # --- driver override -------------------------------------------------------
   # openpilot STOPS COMMANDING when the driver takes the wheel, as Tesla does
   # (lat_active = CC.latActive and hands_on_level < 3). The limiter then returns
