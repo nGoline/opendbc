@@ -163,6 +163,21 @@ class CarControllerParams:
   HOLD_BRAKE = 40           # brake magnitude the stock ACC holds at
   HOLD_BRAKE_RATE = 10.     # counts/s, the stock ramp
 
+  # Pulling away. From a standstill the wheels start turning ~1.1 s after the gas
+  # comes on, however much gas (1023 to 2939 counts: 1.08-1.34 s on drive
+  # 000000ce; the stock ACC's own ramp, 0.94 s). openpilot's planner does not
+  # wait that long: at v < 0.3 with a small accel target should_stop() is true
+  # again, so it fell back to stopping before the car moved and sat there while
+  # the lead drove away - 25 of 66 starts on 000000ce, the "won't go after
+  # stop-and-go". Once a start is clearly intended, keep the gas on until the
+  # wheels turn.
+  START_CONFIRM_FRAMES = 25   # 0.25 s of pid with START_MIN_ACCEL before latching
+  START_MIN_ACCEL = 0.2       # m/s^2
+  START_LATCH_FRAMES = 150    # 1.5 s at most
+  START_GAS = 1200            # counts, floor while latched (~0.75 m/s^2 by the fit)
+  START_CANCEL_ACCEL = -0.5   # a real braking request ends the latch at once
+  START_MOVING_SPEED = 0.1    # m/s of raw wheel speed: the car is going
+
   ACCEL_MIN = -3.5           # m/s^2
   ACCEL_MAX = 2.0            # m/s^2
 

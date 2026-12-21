@@ -71,6 +71,8 @@ class CarController(CarControllerBase):
     self.grade_accel = 0.0        # low-passed g*sin(pitch)
     self.grade_seen = False
     self.hold_brake = 0.          # standstill hold ramp, brake magnitude
+    self.start_frames = 0         # pid-from-standstill confirmation counter
+    self.start_latch = 0          # frames left on the pull-away latch
 
   def update(self, CC, CS, now_nanos):
     can_sends = []
@@ -145,7 +147,9 @@ class CarController(CarControllerBase):
     # The stock ACC is not running when openpilot owns cruise, so if we do not
     # command speed nothing does. Gas and brake are mutually exclusive here.
     # ACC_CMD carries the same SecOC trailer: one out per camera frame in.
-    if self.CP.openpilotLongitudinalControl and CS.new_acc_cmds:
+    # The decision runs every 100 Hz loop (the counters and ramps below are in
+    # control frames); frames go out only when the camera has sent new ones.
+    if self.CP.openpilotLongitudinalControl:
       P = CarControllerParams
       accel = float(np.clip(CC.actuators.accel, P.ACCEL_MIN, P.ACCEL_MAX))
       v = max(CS.out.vEgo, 0.)
@@ -163,10 +167,26 @@ class CarController(CarControllerBase):
       elif not self.braking and demand < brake_floor_accel(v):
         self.braking = True
 
+      # Pull-away latch (CarControllerParams.START_*).
+      lcs = CC.actuators.longControlState
+      wheels_still = CS.out.vEgoRaw < P.START_MOVING_SPEED
+      if CC.longActive and lcs == LongCtrlState.pid and wheels_still and accel > P.START_MIN_ACCEL:
+        self.start_frames += 1
+        if self.start_frames >= P.START_CONFIRM_FRAMES and self.start_latch == 0:
+          self.start_latch = P.START_LATCH_FRAMES
+      else:
+        self.start_frames = 0
+      if self.start_latch > 0:
+        if not CC.longActive or not wheels_still or accel < P.START_CANCEL_ACCEL or CS.out.brakePressed:
+          self.start_latch = 0
+        else:
+          self.start_latch -= 1
+      starting = self.start_latch > 0
+
       # Standstill hold (CarControllerParams.HOLD_*): openpilot has decided to stay
       # stopped and the car is at, or all but at, a standstill.
-      hold = (CC.longActive and CC.actuators.longControlState == LongCtrlState.stopping
-              and CS.out.vEgo < P.HOLD_SPEED)
+      hold = (CC.longActive and lcs == LongCtrlState.stopping and CS.out.vEgo < P.HOLD_SPEED
+              and not starting)
 
       if not CC.longActive:
         gas_raw, brake_mag, self.braking = 0, 0, False
@@ -176,6 +196,10 @@ class CarController(CarControllerBase):
           self.hold_brake = max(1., brake_for_accel(demand, v) if self.braking else 0.)
         self.hold_brake = min(P.HOLD_BRAKE, self.hold_brake + P.HOLD_BRAKE_RATE * DT_CTRL)
         gas_raw, brake_mag, self.braking = 0, int(round(self.hold_brake)), True
+      elif starting:
+        self.braking = False
+        brake_mag = 0
+        gas_raw = int(np.clip(round(max(P.START_GAS, gas_for_accel(demand, v))), 0, P.GAS_MAX))
       elif self.braking:
         gas_raw = 0
         brake_mag = int(np.clip(round(brake_for_accel(demand, v)), 0, P.BRAKE_MAX))

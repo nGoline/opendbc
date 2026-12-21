@@ -249,6 +249,54 @@ class TestTargetSpeed(unittest.TestCase):
     for d in out:
       assert safety.safety_tx_hook(libsafety_py.make_CANPacket(ACC_CMD, 0, d))
 
+  def _start_run(self, schedule):
+    """schedule: list of (frames, longControlState, accel, vEgoRaw). Returns one
+    (req, gas, brake) per 100 Hz loop, a camera frame arriving every loop."""
+    from opendbc.car.gwm.interface import CarInterface as CI
+    LCS = structs.CarControl.Actuators.LongControlState
+    CP = CI.get_params(CAR.GWM_HAVAL_H6_PHEV19_MK4, {0: {}, 1: {}, 2: {}}, [], alpha_long=True, is_release=False, docs=False)
+    ci = CI(CP)
+    out, k = [], 0
+    for frames, state, accel, v in schedule:
+      for _ in range(frames):
+        k += 1
+        CC = structs.CarControl()
+        CC.enabled = CC.longActive = True
+        CC.actuators.accel = accel
+        CC.actuators.longControlState = getattr(LCS, state)
+        ci.update([(k * DT_NS, [(ACC_CMD, camera_frame(k), CAM_BUS)])])
+        ci.CS.out.vEgo = ci.CS.out.vEgoRaw = v
+        for addr, d, _ in ci.apply(CC.as_reader(), k * DT_NS)[1]:
+          if addr == ACC_CMD:
+            out.append((d[9] & 0x1F, (d[27] & 0x1F) << 8 | d[28], 140 - d[13]))
+    return out
+
+  def test_abandoned_start_keeps_pulling_until_the_wheels_turn(self):
+    # 000000ce 45.92 min: pid for 0.29 s, then back to stopping before the car moved
+    P = CarControllerParams
+    out = self._start_run([(200, 'stopping', 0., 0.), (30, 'pid', 0.4, 0.), (60, 'stopping', 0., 0.)])
+    assert all(r == 12 and g >= P.START_GAS for r, g, _ in out[230:290]), "latch let go before the wheels turned"
+
+  def test_flicker_does_not_latch(self):
+    # 000000ce 20.58 min: pid for 0.04 s
+    out = self._start_run([(200, 'stopping', 0., 0.), (4, 'pid', 0.4, 0.), (60, 'stopping', 0., 0.)])
+    assert out[-1][0] == 25, "a 40 ms flicker must not start the car"
+
+  def test_latch_ends_once_moving(self):
+    out = self._start_run([(200, 'stopping', 0., 0.), (30, 'pid', 0.4, 0.), (10, 'stopping', 0., 0.),
+                           (5, 'stopping', 0., 0.5), (100, 'stopping', 0., 0.)])
+    assert out[-1][0] == 25, "once moving, openpilot's stop must be obeyed again"
+
+  def test_latch_ends_on_a_real_brake_request(self):
+    out = self._start_run([(200, 'stopping', 0., 0.), (30, 'pid', 0.4, 0.), (5, 'pid', -1.0, 0.)])
+    assert out[-1][0] == 13 and out[-1][1] == 0
+
+  def test_latch_expires(self):
+    P = CarControllerParams
+    out = self._start_run([(200, 'stopping', 0., 0.), (30, 'pid', 0.4, 0.),
+                           (P.START_LATCH_FRAMES + 50, 'stopping', 0., 0.)])
+    assert out[-1][0] == 25
+
   def test_mapping_matches_every_measured_stock_point(self):
     P = CarControllerParams
     for set_kph, stock in ((30, 28), (40, 38), (50, 47), (130, 125)):
