@@ -118,6 +118,12 @@ BRAKE_OFF_RAW = 140
 
 REQ_GAS = 12
 REQ_BRAKE = 13
+# Standstill hold. Stopping, the stock ACC sets STANDSTILL (byte 12 bit 5) below
+# ~1 km/h, switches BRAKE_OR_GAS_REQ to 25 and ramps the brake magnitude from ~1 to
+# 40 at ~10 counts/s, then holds there - every one of its 2726 standstill frames on
+# drive 000000c8. Leaving, it goes straight to REQ_GAS with the gas ramping up.
+REQ_HOLD = 25
+STANDSTILL_BIT = 0x20   # byte 12
 
 # BRAKE_GAS_STATE, and its duplicate BRAKE_GAS_STATE_2, as the camera sends them.
 # Top bit of byte 29 (and of byte 12) is the one that moves: set for gas, clear for
@@ -132,7 +138,8 @@ def _set_brake_gas_state(d: bytearray, braking: bool) -> None:
 
 
 def create_longitudinal_command(stock_frame: bytes, gas_raw: int, brake_mag: int,
-                                braking: bool, active: bool, target_speed_raw: int | None = None) -> bytes:
+                                braking: bool, active: bool, target_speed_raw: int | None = None,
+                                hold: bool = False) -> bytes:
   """Patch the camera's ACC_CMD with our gas/brake demand, counters and CRCs.
 
   UNITS. `gas_raw` is the GAS_CMD field exactly as it goes on the wire, and
@@ -148,7 +155,11 @@ def create_longitudinal_command(stock_frame: bytes, gas_raw: int, brake_mag: int
   d = bytearray(stock_frame)
 
   if active:
-    d[9] = (d[9] & 0xE0) | (REQ_BRAKE if braking else REQ_GAS)
+    if hold:
+      braking, gas_raw = True, 0
+      d[9] = (d[9] & 0xE0) | REQ_HOLD
+    else:
+      d[9] = (d[9] & 0xE0) | (REQ_BRAKE if braking else REQ_GAS)
 
     d[13] = max(0, min(0xFF, BRAKE_OFF_RAW - brake_mag))
 
@@ -157,6 +168,10 @@ def create_longitudinal_command(stock_frame: bytes, gas_raw: int, brake_mag: int
     d[28] = graw & 0xFF
 
     _set_brake_gas_state(d, braking)
+    if hold:
+      d[12] |= STANDSTILL_BIT
+    else:
+      d[12] &= ~STANDSTILL_BIT & 0xFF
 
     # byte 14: the target speed the powertrain accelerates towards (see
     # CarControllerParams.TARGET_SPEED_SCALE). Inside the byte-8 CRC block.

@@ -307,6 +307,16 @@ class TestGwmLongitudinalSafety(common.SafetyTestBase):
     for mag in (61, 80, 120):
       self.assertFalse(self._tx(self._acc_cmd(13, brake_mag=mag)), f"brake {mag} allowed")
 
+  def test_standstill_hold(self):
+    # REQ 25 is the stock ACC's standstill hold: a brake request at magnitude 40
+    self.safety.set_controls_allowed(True)
+    for mag in (0, 1, 40, 60):
+      self.assertTrue(self._tx(self._acc_cmd(25, brake_mag=mag)), f"hold at {mag} rejected")
+    self.assertFalse(self._tx(self._acc_cmd(25, brake_mag=61)), "hold above max_brake")
+    self.assertFalse(self._tx(self._acc_cmd(25, gas=100, brake_mag=40)), "hold carrying gas")
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self._acc_cmd(25, brake_mag=40)), "hold without controls")
+
   def test_never_gas_and_brake_together(self):
     self.safety.set_controls_allowed(True)
     self.assertFalse(self._tx(self._acc_cmd(12, gas=500, brake_mag=20)), "gas req with brake applied")

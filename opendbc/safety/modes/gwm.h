@@ -172,7 +172,9 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
       // ends up braking and accelerating at once.
       if (req == 12) {          // GAS_REQ
         violation |= brake != 0;
-      } else if (req == 13) {   // BRAKE_REQ
+      } else if ((req == 13) || (req == 25)) {   // BRAKE_REQ, STANDSTILL HOLD
+        // the hold is a brake request: the stock ACC holds a stop at magnitude 40,
+        // inside max_brake, with zero gas
         violation |= gas != 0;
       } else {
         violation |= (gas != 0) || (brake != 0);

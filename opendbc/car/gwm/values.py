@@ -155,6 +155,14 @@ class CarControllerParams:
   # seconds, so low-pass it; the fits above used the same filter.
   GRADE_TAU = 1.5  # s
 
+  # Standstill hold, as the stock ACC does it (see gwmcan.REQ_HOLD). Without it
+  # openpilot sat at a stop sending gas mode with ~0 gas, nothing held the car,
+  # and it rolled back on every uphill stop (drive 000000ce: 25.1, 25.7, 45.2,
+  # 48.9, 80.5, 85.5 and 103.6 min, all pitch +0.5..+4 deg, nearly all bookmarked).
+  HOLD_SPEED = 0.3          # m/s, below this a stopping openpilot holds
+  HOLD_BRAKE = 40           # brake magnitude the stock ACC holds at
+  HOLD_BRAKE_RATE = 10.     # counts/s, the stock ramp
+
   ACCEL_MIN = -3.5           # m/s^2
   ACCEL_MAX = 2.0            # m/s^2
 

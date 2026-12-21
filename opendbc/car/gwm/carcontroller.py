@@ -6,9 +6,13 @@ from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, DT_CTRL, CanBusBase
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_steer_angle_limits_vm
 from opendbc.car.interfaces import CarControllerBase
+from opendbc.car.structs import CarControl
 from opendbc.car.gwm.gwmcan import create_acc_hud, create_lateral_state, create_longitudinal_command, create_steer_command
 from opendbc.car.gwm.values import CarControllerParams
 from opendbc.car.vehicle_model import VehicleModel
+
+
+LongCtrlState = CarControl.Actuators.LongControlState
 
 
 def get_safety_CP():
@@ -66,6 +70,7 @@ class CarController(CarControllerBase):
     self.braking = False          # gas/brake latch, hysteretic
     self.grade_accel = 0.0        # low-passed g*sin(pitch)
     self.grade_seen = False
+    self.hold_brake = 0.          # standstill hold ramp, brake magnitude
 
   def update(self, CC, CS, now_nanos):
     can_sends = []
@@ -158,14 +163,27 @@ class CarController(CarControllerBase):
       elif not self.braking and demand < brake_floor_accel(v):
         self.braking = True
 
+      # Standstill hold (CarControllerParams.HOLD_*): openpilot has decided to stay
+      # stopped and the car is at, or all but at, a standstill.
+      hold = (CC.longActive and CC.actuators.longControlState == LongCtrlState.stopping
+              and CS.out.vEgo < P.HOLD_SPEED)
+
       if not CC.longActive:
         gas_raw, brake_mag, self.braking = 0, 0, False
+      elif hold:
+        # ramp up from wherever braking already was, to the stock hold level
+        if self.hold_brake <= 0.:
+          self.hold_brake = max(1., brake_for_accel(demand, v) if self.braking else 0.)
+        self.hold_brake = min(P.HOLD_BRAKE, self.hold_brake + P.HOLD_BRAKE_RATE * DT_CTRL)
+        gas_raw, brake_mag, self.braking = 0, int(round(self.hold_brake)), True
       elif self.braking:
         gas_raw = 0
         brake_mag = int(np.clip(round(brake_for_accel(demand, v)), 0, P.BRAKE_MAX))
       else:
         brake_mag = 0
         gas_raw = int(np.clip(round(gas_for_accel(demand, v)), 0, P.GAS_MAX))
+      if not hold:
+        self.hold_brake = 0.
 
       # openpilot's set speed (cluster units, as the stock ACC's selection is) as
       # the powertrain's target; see TARGET_SPEED_SCALE
@@ -176,7 +194,7 @@ class CarController(CarControllerBase):
         can_sends.append([ACC_CMD_ADDR,
                           create_longitudinal_command(stock_frame, gas_raw,
                                                       brake_mag, self.braking,
-                                                      CC.longActive, target_speed_raw),
+                                                      CC.longActive, target_speed_raw, hold),
                           self.main_bus])
 
     # Cluster set speed (see gwmcan.create_acc_hud). The panda stops forwarding the

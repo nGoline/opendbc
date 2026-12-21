@@ -200,6 +200,55 @@ class TestTargetSpeed(unittest.TestCase):
     req, gas, brake = self._long(CarControllerParams.ACCEL_MIN)
     assert req == 13 and brake == CarControllerParams.BRAKE_MAX == 60
 
+  def _hold_run(self, frames, v=0.0, state=None, pitch=0.0):
+    from opendbc.car.gwm.interface import CarInterface as CI
+    CP = CI.get_params(CAR.GWM_HAVAL_H6_PHEV19_MK4, {0: {}, 1: {}, 2: {}}, [], alpha_long=True, is_release=False, docs=False)
+    ci = CI(CP)
+    CC = structs.CarControl()
+    CC.enabled = CC.longActive = True
+    CC.actuators.accel = -0.15
+    CC.actuators.longControlState = state if state is not None else structs.CarControl.Actuators.LongControlState.stopping
+    CC.orientationNED = [0., pitch, 0.]
+    out = []
+    for k in range(1, frames + 1):
+      ci.update([(k * DT_NS, [(ACC_CMD, camera_frame(k), CAM_BUS)])])
+      ci.CS.out.vEgo = v
+      for addr, dat, _ in ci.apply(CC.as_reader(), k * DT_NS)[1]:
+        if addr == ACC_CMD:
+          out.append(dat)
+    return ci, CC, out
+
+  def test_stopped_openpilot_holds_like_the_stock_acc(self):
+    # 5 s stopped on a 4 degree uphill, the hill of the first rollback (000000ce 1.7 min)
+    _, _, out = self._hold_run(500, pitch=0.07)
+    last = out[-1]
+    assert last[9] & 0x1F == 25                       # REQ_HOLD
+    assert last[12] & 0x20                            # STANDSTILL
+    assert last[12] & 0x80 == 0 and last[29] & 0x80 == 0   # brake state, not gas
+    assert ((last[27] & 0x1F) << 8 | last[28]) == 0
+    assert 140 - last[13] == CarControllerParams.HOLD_BRAKE
+    # ramped, not stepped: the first hold frame is light
+    assert 140 - out[0][13] <= 2
+
+  def test_no_hold_while_still_rolling(self):
+    _, _, out = self._hold_run(50, v=1.0)
+    assert all(d[9] & 0x1F != 25 and not d[12] & 0x20 for d in out)
+
+  def test_no_hold_when_openpilot_wants_to_go(self):
+    _, _, out = self._hold_run(50, state=structs.CarControl.Actuators.LongControlState.pid)
+    assert all(d[9] & 0x1F != 25 and not d[12] & 0x20 for d in out)
+
+  def test_hold_frames_pass_the_safety_mode(self):
+    from opendbc.safety.tests.libsafety import libsafety_py
+    from opendbc.car.gwm.values import GwmSafetyFlags
+    _, _, out = self._hold_run(500)
+    safety = libsafety_py.libsafety
+    safety.set_safety_hooks(structs.CarParams.SafetyModel.gwm, GwmSafetyFlags.OP_CRUISE | GwmSafetyFlags.LONG_CONTROL)
+    safety.init_tests()
+    safety.set_controls_allowed(True)
+    for d in out:
+      assert safety.safety_tx_hook(libsafety_py.make_CANPacket(ACC_CMD, 0, d))
+
   def test_mapping_matches_every_measured_stock_point(self):
     P = CarControllerParams
     for set_kph, stock in ((30, 28), (40, 38), (50, 47), (130, 125)):
