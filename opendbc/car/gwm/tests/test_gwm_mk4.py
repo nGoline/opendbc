@@ -177,12 +177,24 @@ class TestTargetSpeed(unittest.TestCase):
     req, gas, brake = self._long(-0.4)
     assert req == 13 and gas == 0 and brake > 0
 
-  def test_zero_demand_coasts(self):
-    assert self._long(0.0)[:2] == (12, 0)
+  def test_zero_demand_holds_against_rolling_resistance(self):
+    # zero gas decelerates at COAST(v), so holding speed takes a little gas
+    from opendbc.car.gwm.carcontroller import coast_accel
+    req, gas, _ = self._long(0.0)
+    assert req == 12 and abs(gas - (-coast_accel(0.) / CarControllerParams.GAS_FIT_PER_COUNT)) < 2
 
   def test_gas_matches_the_fit(self):
+    P = CarControllerParams
     req, gas, _ = self._long(1.0)
-    assert req == 12 and abs(gas - 2490) < 30
+    assert req == 12 and abs(gas - (1.0 - P.GAS_FIT_BASE) / P.GAS_FIT_PER_COUNT) < 2
+
+  def test_mild_slowdown_coasts_instead_of_braking(self):
+    # between the regen floor and coasting neither mode can deliver the demand; the
+    # old -0.25 switch braked there and overshot (head-bobbing, drive 000000d0)
+    from opendbc.car.gwm.carcontroller import brake_floor_accel, coast_accel
+    demand = (coast_accel(0.) + brake_floor_accel(0.)) / 2
+    req, gas, brake = self._long(demand)
+    assert req == 12 and gas == 0 and brake == 0
 
   def test_full_braking_stays_within_the_panda_limit(self):
     req, gas, brake = self._long(CarControllerParams.ACCEL_MIN)

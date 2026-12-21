@@ -120,39 +120,40 @@ class CarControllerParams:
   DISENGAGE_FRAMES = 5   # ~50 ms sustained, so a single spike cannot disengage
 
   # --- longitudinal ------------------------------------------------------
-  # Feedforward fitted to how the car RESPONDS, not to what the camera chose.
-  # Forward model over every ACC_CMD that actually reached the car (panda echoes
-  # for openpilot drives 000000cb/cc, the camera's own frames for stock drive
-  # 000000c8), against the acceleration 0.3 s later:
+  # Forward model of the powertrain, fitted to what the car DID with the commands
+  # openpilot sent: 270k ACC_CMD frames from drives 000000ce, cf and d0 (gas and
+  # pedals released, v > 2 m/s), against the acceleration 0.3 s later. The target
+  # is the force-equivalent acceleration F = aEgo + g*sin(pitch), with pitch
+  # low-passed as GRADE_TAU below, so road grade is separated from what the
+  # powertrain delivered. Without that the earlier fit (000000cb/cc) blamed hills
+  # on the pedals: its brake law grew 0.32 counts per m/s of speed because the
+  # camera mostly brakes on highway descents, and its gas law had no drag in it.
   #
-  #   gas mode   (13k frames):  accel = 0.025 + 0.402/1000 * gas          (R2 0.26)
-  #   brake mode (5.7k frames): accel = -0.099 - 0.0524*brake_mag + 0.0167*v (R2 0.64)
+  #   gas   (req 12):  F = -0.068 + 0.000600*gas - 0.0004*v - 0.00017*v^2   (R2 0.83)
+  #   brake (req 13):  F = -0.236 - 0.0369*brake - 0.0053*v                (R2 0.58)
   #
-  # inverted below. Gas residuals are flat across 4-58 km/h (within 0.06 m/s^2).
-  # The big finding: ZERO GAS COASTS at ~0 m/s^2 (regen set to low, no one-pedal),
-  # so gas cannot decelerate at all.
-  #
-  # The previous law (gas = 1110 + 1177*accel, fitted to the camera's chosen
-  # pedal) put zero-accel at 1110 counts, which actually gives +0.4 m/s^2, so the
-  # integrator spent its time canceling it.
-  GAS_PER_ACCEL = 2490.0     # raw counts per m/s^2 (grade enters via the demand)
-  GAS_PER_SPEED = 0.0        # fit: +1.1/(m/s), negligible
-  GAS_BASE = 0.0             # fit: -63, i.e. zero gas = zero accel
-  BRAKE_PER_ACCEL = 19.1     # magnitude counts per m/s^2 of deceleration
-  BRAKE_PER_SPEED = 0.32     # brakes need more magnitude for the same decel at speed
-  BRAKE_BASE = -1.9
-  # The brake fit's grade coefficient was ~0 in the camera data too, so the brake
-  # magnitude is set by the target deceleration alone.
+  # Two things fall out of it:
+  # - Zero gas coasts at COAST(v) = -0.07 (town) to -0.20 m/s^2 (100 km/h): drag
+  #   and rolling resistance. Holding 100 km/h on the flat takes ~350 counts, which
+  #   the old law (gas = 2490*demand) never sent - the integrator had to find it.
+  # - Brake mode regenerates, so even zero brake magnitude decelerates at
+  #   FLOOR(v) = -0.24 (town) to -0.38 m/s^2 (100 km/h). Between FLOOR and COAST
+  #   neither mode can deliver the demand. The old -0.25/-0.10 switch sat inside
+  #   that gap: it entered brake at -0.25, got ~-0.4, overshot, left at -0.10, and
+  #   repeated - the head-bobbing of drive 000000d0.
+  GAS_FIT_PER_COUNT = 0.000600   # m/s^2 per raw count
+  GAS_FIT_BASE = -0.068          # m/s^2
+  GAS_FIT_PER_SPEED = -0.0004    # m/s^2 per m/s
+  GAS_FIT_PER_SPEED2 = -0.00017  # m/s^2 per (m/s)^2, aerodynamic drag
+  BRAKE_FIT_PER_COUNT = -0.0369  # m/s^2 per count of magnitude below the off baseline
+  BRAKE_FIT_BASE = -0.236        # m/s^2, the regen floor at standstill
+  BRAKE_FIT_PER_SPEED = -0.0053  # m/s^2 per m/s
 
-  # Gas and brake are mutually exclusive (the camera never commands both). Since
-  # zero gas only coasts, any real deceleration request has to go to the brakes.
-  # The old -1.0 threshold (copied from where the camera switches) left demands
-  # between 0 and -1.0 on gas, where they produced nothing; the integrator wound
-  # down until it crossed -1.0 and then braked hard with all of it, and the car
-  # hunted - the "aggressive braking far from any stop" of drive 000000cc. Brake
-  # as soon as a demand is clearly below coasting, with hysteresis against flapping.
-  LIFT_OFF_ACCEL = -0.25     # below this (grade included) we brake
-  RESUME_GAS_ACCEL = -0.10   # above this we go back to gas
+  # Road grade. orientationNED pitch carries 0.05-0.08 m/s^2 rms of sub-10 s noise,
+  # ~+-150 gas counts on a highway cruise of a few hundred: the 3+ Hz gas
+  # flutter seen on the cluster (drive 000000d0). Real grade changes over many
+  # seconds, so low-pass it; the fits above used the same filter.
+  GRADE_TAU = 1.5  # s
 
   ACCEL_MIN = -3.5           # m/s^2
   ACCEL_MAX = 2.0            # m/s^2

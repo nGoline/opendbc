@@ -17,6 +17,26 @@ def get_safety_CP():
   from opendbc.car.gwm.interface import CarInterface
   return CarInterface.get_non_essential_params("GWM_HAVAL_H6_PHEV19_MK4")
 
+def coast_accel(v: float) -> float:
+  """What zero gas delivers: drag and rolling resistance."""
+  P = CarControllerParams
+  return P.GAS_FIT_BASE + P.GAS_FIT_PER_SPEED * v + P.GAS_FIT_PER_SPEED2 * v * v
+
+
+def brake_floor_accel(v: float) -> float:
+  """What brake mode delivers with zero brake magnitude: the regen floor."""
+  P = CarControllerParams
+  return P.BRAKE_FIT_BASE + P.BRAKE_FIT_PER_SPEED * v
+
+
+def gas_for_accel(demand: float, v: float) -> float:
+  return (demand - coast_accel(v)) / CarControllerParams.GAS_FIT_PER_COUNT
+
+
+def brake_for_accel(demand: float, v: float) -> float:
+  return (demand - brake_floor_accel(v)) / CarControllerParams.BRAKE_FIT_PER_COUNT
+
+
 STEER_CMD_ADDR = 0x12b
 ACC_CMD_ADDR = 0x143
 ACC_HUD_ADDR = 0x2ab
@@ -44,6 +64,8 @@ class CarController(CarControllerBase):
     self.override_counter = 0
     self.override_hold = 0
     self.braking = False          # gas/brake latch, hysteretic
+    self.grade_accel = 0.0        # low-passed g*sin(pitch)
+    self.grade_seen = False
 
   def update(self, CC, CS, now_nanos):
     can_sends = []
@@ -107,43 +129,43 @@ class CarController(CarControllerBase):
       self.apply_angle_last = apply_angle
 
     # --- longitudinal ------------------------------------------------------
+    # Road grade from the calibrated pitch, low-passed every 100 Hz loop (see
+    # CarControllerParams.GRADE_TAU). orientationNED[1] is pitch, nose up positive.
+    if len(CC.orientationNED) == 3:
+      grade = math.sin(CC.orientationNED[1]) * ACCELERATION_DUE_TO_GRAVITY
+      if not self.grade_seen:
+        self.grade_accel, self.grade_seen = grade, True
+      self.grade_accel += DT_CTRL / (CarControllerParams.GRADE_TAU + DT_CTRL) * (grade - self.grade_accel)
+
     # The stock ACC is not running when openpilot owns cruise, so if we do not
     # command speed nothing does. Gas and brake are mutually exclusive here.
     # ACC_CMD carries the same SecOC trailer: one out per camera frame in.
     if self.CP.openpilotLongitudinalControl and CS.new_acc_cmds:
       P = CarControllerParams
       accel = float(np.clip(CC.actuators.accel, P.ACCEL_MIN, P.ACCEL_MAX))
+      v = max(CS.out.vEgo, 0.)
 
-      # Feed the grade forward so the integrator does not have to discover the
-      # hill. orientationNED[1] is pitch; a nose-up attitude needs more pedal to
-      # hold speed, exactly as the fitted grade term says.
-      grade_accel = 0.0
-      if len(CC.orientationNED) == 3:
-        grade_accel = math.sin(CC.orientationNED[1]) * ACCELERATION_DUE_TO_GRAVITY
-      demand = accel + grade_accel
+      # The fitted laws work in force-equivalent acceleration, grade included
+      # (see CarControllerParams). Uphill needs more pedal for the same accel.
+      demand = accel + self.grade_accel
 
-      # hysteretic gas/brake decision, so a demand hovering near zero does not
-      # flap between pedals
-      if self.braking and demand > P.RESUME_GAS_ACCEL:
+      # Mode switch across the regen step: brake only once the demand is below
+      # what brake mode delivers with zero brake (the regen floor), go back to gas
+      # once coasting is enough. Both edges are where that mode's command is zero,
+      # so neither switch steps the command.
+      if self.braking and demand > coast_accel(v):
         self.braking = False
-      elif not self.braking and demand < P.LIFT_OFF_ACCEL:
+      elif not self.braking and demand < brake_floor_accel(v):
         self.braking = True
 
       if not CC.longActive:
         gas_raw, brake_mag, self.braking = 0, 0, False
       elif self.braking:
-        # grade deliberately NOT included here - the fitted grade coefficient for
-        # braking is ~0, and feeding it in over-braked by 0.88 m/s^2 against the
-        # camera. It stays in the gas path and in the mode decision above.
         gas_raw = 0
-        brake_mag = int(round(P.BRAKE_BASE - P.BRAKE_PER_ACCEL * accel
-                              + P.BRAKE_PER_SPEED * CS.out.vEgo))
-        brake_mag = int(np.clip(brake_mag, 0, P.BRAKE_MAX))
+        brake_mag = int(np.clip(round(brake_for_accel(demand, v)), 0, P.BRAKE_MAX))
       else:
         brake_mag = 0
-        gas_raw = int(round(P.GAS_BASE + P.GAS_PER_ACCEL * demand
-                            + P.GAS_PER_SPEED * CS.out.vEgo))
-        gas_raw = int(np.clip(gas_raw, 0, P.GAS_MAX))
+        gas_raw = int(np.clip(round(gas_for_accel(demand, v)), 0, P.GAS_MAX))
 
       # openpilot's set speed (cluster units, as the stock ACC's selection is) as
       # the powertrain's target; see TARGET_SPEED_SCALE
